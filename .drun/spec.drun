@@ -3,7 +3,7 @@
 
 version: 2.0
 
-project "Drun" version "2.31.0":
+project "Drun" version "2.32.0":
 	requires tools:
 		go >= "1.27.4"
 		golangci-lint provision
@@ -149,6 +149,14 @@ task "prepare-release" means "Runs checks related to going to a next release":
     update project version to "{$version}"
     success "According to the current spec, you should be good to go."
     warning "But be mindful, with great power, comes great responsibility."
+
+task "release-notes" means "Write the GitHub release body from the promoted changelog section":
+    requires $version as string matching semver_optional_v
+    requires tools:
+        python3
+    set $release_version to "{$version without prefix 'v'}"
+    run "python3 scripts/release_notes.py --version {$release_version} --out build/release-notes.md"
+    success "Release notes for {$release_version} written to build/release-notes.md"
 
 task "changelog" means "Generates the changelog for the project":
     given $version as string matching semver_optional_v

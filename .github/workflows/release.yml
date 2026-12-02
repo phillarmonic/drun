@@ -381,6 +381,9 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
     - name: Download build artifacts
       uses: actions/download-artifact@v8
       with:
@@ -392,11 +395,17 @@ jobs:
       run: |
         ls -la release-assets
 
+    # The release body is the promoted changelog section, so it says what
+    # changed for someone installing it instead of listing pull request
+    # titles. A missing or empty section fails before the release publishes.
+    - name: Write release notes from the changelog
+      run: python3 scripts/release_notes.py --version "${{ github.ref_name }}" --out build/release-notes.md
+
     - name: Create GitHub release
       uses: softprops/action-gh-release@v3
       with:
+        body_path: build/release-notes.md
         files: release-assets/*
-        generate_release_notes: true
         draft: false
         prerelease: false
       env:

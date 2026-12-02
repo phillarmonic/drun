@@ -86,6 +86,7 @@ Windsurf
 # Build artifacts
 bin/
 dist/
+build/
 *.exe
 *.exe~
 *.dll

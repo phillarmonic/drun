@@ -8,16 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `{arch}` built-in returns the CPU architecture the `xdrun` binary was built for (`runtime.GOARCH`, e.g. `amd64`, `arm64`, `386`), so a spec can pick a host-appropriate artifact beside `{os}`.
-- The language server is covered by lspdev scenario suites in `testdata/lspdev/suites/` and an LSP conformance check, run with the `lsp` task, the local `ci` pipeline, or `go test ./internal/lsp` when `lspdev` is installed. An `lspdev.toml` profile serves one-off `hover`, `diagnostics`, and `inspect` commands against `xdrun cmd:lsp`.
-
 ### Changed
-
-- The `test` and release workflows install lspdev through `phillarmonic/setup-lspdev@v1`, pinned by a workflow-level `LSPDEV_VERSION` (`v0.1.0`), so the LSP suites and conformance check run on every push and in the release gate instead of skipping when the tool is absent. Both were published as public repositories, which retired the "publish lspdev before tagging" release prerequisite.
 
 ### Deprecated
 
 ### Removed
+
+### Fixed
+
+### Security
+
+## [2.32.0] - 2026-12-02
+
+### Added
+
+- `{arch}` built-in returns the CPU architecture the `xdrun` binary was built for (`runtime.GOARCH`, e.g. `amd64`, `arm64`, `386`), so a spec can pick a host-appropriate artifact beside `{os}`.
+- The language server is covered by lspdev scenario suites in `testdata/lspdev/suites/` and an LSP conformance check, run with the `lsp` task, the local `ci` pipeline, or `go test ./internal/lsp` when `lspdev` is installed. An `lspdev.toml` profile serves one-off `hover`, `diagnostics`, and `inspect` commands against `xdrun cmd:lsp`.
+- Release notes are now cut from the promoted `CHANGELOG.md` section: `xdrun release-notes version=vX.Y.Z` writes `build/release-notes.md`, and the tag workflow publishes that as the GitHub release body with a full-diff link to the previous release instead of GitHub's generated pull request list.
+
+### Changed
+
+- The `test` and release workflows install lspdev through `phillarmonic/setup-lspdev@v1`, pinned by a workflow-level `LSPDEV_VERSION` (`v0.1.0`), so the LSP suites and conformance check run on every push and in the release gate instead of skipping when the tool is absent. Both were published as public repositories, which retired the "publish lspdev before tagging" release prerequisite.
 
 ### Fixed
 
