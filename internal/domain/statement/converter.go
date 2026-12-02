@@ -24,6 +24,8 @@ func FromAST(astStmt ast.Statement) (Statement, error) {
 			Commands:             s.Commands,
 			CaptureVar:           s.CaptureVar,
 			Attached:             s.Attached,
+			Sudo:                 s.Sudo,
+			Timeout:              s.Timeout,
 			StreamOutput:         s.StreamOutput,
 			IsMultiline:          s.IsMultiline,
 			ServiceScoped:        s.ServiceScoped,
@@ -37,11 +39,12 @@ func FromAST(astStmt ast.Statement) (Statement, error) {
 			valueStr = s.Value.String()
 		}
 		return &Variable{
-			Operation: s.Operation,
-			Name:      s.Variable,
-			Value:     valueStr,
-			Function:  s.Function,
-			Arguments: s.Arguments,
+			Operation:   s.Operation,
+			Name:        s.Variable,
+			Value:       valueStr,
+			Function:    s.Function,
+			Arguments:   s.Arguments,
+			CaptureList: s.CaptureList,
 		}, nil
 
 	case *ast.ConditionalStatement:
@@ -259,6 +262,7 @@ func FromAST(astStmt ast.Statement) (Statement, error) {
 			Target:       s.Target,
 			Source:       s.Source,
 			Content:      s.Content,
+			Mode:         s.Mode,
 			IsDir:        s.IsDir,
 			CaptureVar:   s.CaptureVar,
 			Replacements: s.Replacements,

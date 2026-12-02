@@ -582,8 +582,11 @@ file_path = string_literal | interpolated_string | identifier ;
 
 version_order = "older" | "newer" ;
 
-comparison_operator = "is" | "is" "not" | "==" | "!=" | "<" | ">" | "<=" | ">="
-                    | "contains" | "matches" | "exists" ;
+(* Only "is" and "is not" compare arbitrary values. Word and symbolic operators
+   such as "contains", "matches" (outside file_comparison_expression), "==", ">",
+   or "exists" (outside filesystem_exists_expression) are rejected with an
+   unsupported-operator error instead of being evaluated. *)
+comparison_operator = "is" | "is" "not" ;
 
 (* Expressions *)
 expression = logical_expression ;
@@ -663,7 +666,8 @@ status_action = "step" string_literal
               | "fail" [ "with" string_literal ] ;
 
 (* Shell commands *)
-shell_command = shell_action ( string_literal | ":" statement_block )
+shell_command = shell_action ( string_literal [ "attached" ] [ "with" "sudo" ] [ "timeout" string_literal ]
+                             | [ "with" "sudo" ] [ "timeout" string_literal ] ":" statement_block )
               | "capture" ( string_literal | ":" statement_block ) "as" identifier ;
 
 shell_action = "run" | "exec" | "shell" ;

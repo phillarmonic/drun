@@ -30,7 +30,7 @@ func forwardSignals(cmd *exec.Cmd) func() {
 					return
 				}
 				if cmd.Process != nil {
-					terminateProcessTree(cmd.Process.Pid)
+					_ = terminateProcessTree(cmd.Process.Pid)
 				}
 			case <-done:
 				return
@@ -47,8 +47,7 @@ func forwardSignals(cmd *exec.Cmd) func() {
 
 // terminateProcessTree forcefully kills the process identified by pid together
 // with any child processes it spawned.
-func terminateProcessTree(pid int) {
+func terminateProcessTree(pid int) error {
 	// #nosec G204 -- pid is an integer owned by drun, not user-controlled input.
-	kill := exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid))
-	_ = kill.Run()
+	return exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(pid)).Run()
 }

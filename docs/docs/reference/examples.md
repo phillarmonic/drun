@@ -240,3 +240,32 @@ task "smart deployment" means "Intelligent deployment with auto-detection":
   success "Deployment completed successfully"
 ```
 
+### Processes and Cleanup
+
+`examples/78-processes-and-cleanup.drun` keeps a script's scratch work inside a temp directory that Drun deletes
+when the run ends, including after a failure.
+
+```drun
+project "processes-and-cleanup":
+  on drun teardown:
+    info "Teardown: drun removes this run's temp directories after this hook"
+
+task "walkthrough" means "Exercise scratch work, a symlink, list capture, and a timeout":
+  create temp dir as $workspace
+  write "console.log('release');" to file "{workspace}/app.js" with mode "0644"
+  create symlink "app.js" at "{workspace}/current.js"
+  readlink "{workspace}/current.js" as $linked
+
+  capture from shell "echo alpha one
+echo beta two" as list $lines
+  for each $line in $lines:
+    info "Captured line: {$line}"
+
+  run "echo build finished" timeout "5s"
+
+  if path "{workspace}/current.js" is a symlink:
+    info "{workspace}/current.js stores the target {$linked}"
+```
+
+The teardown hook runs before the directory disappears, so it can copy a leftover log out. The `failing` task in the
+same file fails on purpose so cleanup is visible in a dry run.

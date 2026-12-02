@@ -69,6 +69,7 @@ var Registry = map[string]BuiltinFunction{
 	"pwd":                    getCurrentDirectory,
 	"hostname":               getHostname,
 	"os":                     getOperatingSystem,
+	"arch":                   getArchitecture,
 	"shell":                  getActiveShell,
 	"start progress":         startProgress,
 	"update progress":        updateProgress,
@@ -257,6 +258,14 @@ func getHostname(ctx Context, args ...string) (string, error) {
 // "windows", "linux" or "darwin". It lets drun scripts branch on the platform.
 func getOperatingSystem(ctx Context, args ...string) (string, error) {
 	return runtime.GOOS, nil
+}
+
+// getArchitecture returns the architecture the xdrun binary was built for
+// (runtime.GOARCH), e.g. "amd64", "arm64" or "386". It lets drun scripts pick a
+// prebuilt artifact for the host architecture. runtime.GOARCH is already the
+// normalized Go name, so no mapping is applied.
+func getArchitecture(ctx Context, args ...string) (string, error) {
+	return runtime.GOARCH, nil
 }
 
 // getActiveShell returns the friendly name of the shell drun uses to execute

@@ -80,6 +80,16 @@ func TestGetOperatingSystem(t *testing.T) {
 	}
 }
 
+func TestGetArchitecture(t *testing.T) {
+	result, err := CallBuiltin("arch", nil)
+	if err != nil {
+		t.Fatalf("CallBuiltin(\"arch\") failed: %v", err)
+	}
+	if result != runtime.GOARCH {
+		t.Errorf("Expected %q, got %q", runtime.GOARCH, result)
+	}
+}
+
 // shellProvider is a test Context that reports a fixed active shell.
 type shellProvider struct {
 	name string

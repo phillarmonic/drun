@@ -42,6 +42,38 @@ task "test":
 	assertOutputContains(t, output, "Item alpha", "Item beta", "Item gamma")
 	assertOutputNotContains(t, output, "Item alpha,beta,gamma")
 	assertOrdered(t, output, "Item alpha", "Item beta", "Item gamma")
+	assertIterationCount(t, output, "Item ", 3)
+}
+
+// A captured list iterates one element per line, so a line keeps the spaces
+// inside it instead of being split into one item per word.
+func TestEachLoopIteratesCapturedListByElement(t *testing.T) {
+	input := `version: 2.0
+
+task "test":
+	capture from shell "echo 'a b'; echo 'c d'" as list $lines
+	for each $line in $lines:
+		info "Line=[{$line}]"
+`
+
+	output, err := executeRangeTask(t, input, "test", nil)
+	if err != nil {
+		t.Fatalf("Execution error: %v", err)
+	}
+
+	assertOutputContains(t, output, "Line=[a b]", "Line=[c d]")
+	assertOutputNotContains(t, output, "Line=[a]", "Line=[b]", "Line=[c]", "Line=[d]")
+	assertOrdered(t, output, "Line=[a b]", "Line=[c d]")
+	assertIterationCount(t, output, "Line=[", 2)
+}
+
+// assertIterationCount pins how many times a marker appears, so a list that
+// iterates as one element per line is not confused with one split on spaces.
+func assertIterationCount(t *testing.T, output, marker string, want int) {
+	t.Helper()
+	if got := strings.Count(output, marker); got != want {
+		t.Errorf("Expected %d occurrences of %q, got %d:\n%s", want, marker, got, output)
+	}
 }
 
 // Commas followed by spaces must not leak whitespace into the items.

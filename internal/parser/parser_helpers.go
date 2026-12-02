@@ -117,11 +117,11 @@ func (p *Parser) isCreateFileStatementStart() bool {
 	}
 
 	switch p.peekToken.Type {
-	case lexer.FILE, lexer.DIR, lexer.DIRECTORY:
+	case lexer.FILE, lexer.DIR, lexer.DIRECTORY, lexer.SYMLINK:
 		return true
 	case lexer.IDENT:
 		switch p.peekToken.Literal {
-		case "file", "dir", "directory", "folder":
+		case "file", "dir", "directory", "folder", "temp":
 			return true
 		}
 	}
@@ -204,7 +204,7 @@ func (p *Parser) isActionToken(tokenType lexer.TokenType) bool {
 	switch tokenType {
 	case lexer.INFO, lexer.STEP, lexer.WARN, lexer.ERROR, lexer.SUCCESS, lexer.FAIL, lexer.ECHO,
 		lexer.RUN, lexer.EXEC, lexer.SHELL, lexer.CAPTURE,
-		lexer.CREATE, lexer.COPY, lexer.MOVE, lexer.DELETE, lexer.READ, lexer.WRITE, lexer.APPEND, lexer.BACKUP, lexer.CHECK, lexer.REPLACE:
+		lexer.CREATE, lexer.COPY, lexer.MOVE, lexer.DELETE, lexer.READ, lexer.READLINK, lexer.WRITE, lexer.APPEND, lexer.BACKUP, lexer.CHECK, lexer.REPLACE:
 		return true
 	default:
 		return false
@@ -337,7 +337,7 @@ func (p *Parser) isTypeToken(tokenType lexer.TokenType) bool {
 // isFileActionToken checks if a token type represents a file action
 func (p *Parser) isFileActionToken(tokenType lexer.TokenType) bool {
 	switch tokenType {
-	case lexer.COPY, lexer.MOVE, lexer.DELETE, lexer.READ, lexer.WRITE, lexer.APPEND, lexer.BACKUP, lexer.CHECK:
+	case lexer.COPY, lexer.MOVE, lexer.DELETE, lexer.READ, lexer.READLINK, lexer.WRITE, lexer.APPEND, lexer.BACKUP, lexer.CHECK:
 		return true
 	case lexer.REPLACE:
 		return true

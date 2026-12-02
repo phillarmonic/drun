@@ -46,10 +46,14 @@ func (e *Engine) executeMultilineShell(shellStmt *statement.Shell, ctx *Executio
 	script := strings.Join(interpolatedCommands, "\n")
 
 	if e.dryRun {
+		elevation := ""
+		if shellStmt.Sudo {
+			elevation = " with sudo"
+		}
 		if svcCtx != nil {
-			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute multiline shell commands in service '%s' (%s):\n", svcCtx.Name, svcCtx.Path)
+			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute multiline shell commands in service '%s' (%s)%s:\n", svcCtx.Name, svcCtx.Path, elevation)
 		} else {
-			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute multiline shell commands:\n")
+			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute multiline shell commands%s:\n", elevation)
 		}
 		for i, cmd := range interpolatedCommands {
 			_, _ = fmt.Fprintf(e.output, "[DRY RUN]   %d: %s\n", i+1, cmd)
@@ -64,6 +68,8 @@ func (e *Engine) executeMultilineShell(shellStmt *statement.Shell, ctx *Executio
 
 	// Configure shell options based on the action type and platform configuration
 	opts := e.getPlatformShellConfig(ctx)
+	opts.Sudo = shellStmt.Sudo
+	opts.Timeout = shellStmt.Timeout
 	opts.CaptureOutput = true
 	opts.StreamOutput = shellStmt.StreamOutput
 	if shouldBufferShellOutput(ctx, shellStmt) {
@@ -133,6 +139,8 @@ func (e *Engine) executeMultilineShell(shellStmt *statement.Shell, ctx *Executio
 // getPlatformShellConfig returns the shell configuration for the current platform
 func (e *Engine) getPlatformShellConfig(ctx *ExecutionContext) *shell.Options {
 	opts := shell.DefaultOptions()
+	// Children inherit the run's interrupt context so Ctrl+C cancels them.
+	opts.Context = shellContext(ctx)
 
 	if ctx.Project == nil || len(ctx.Project.ShellConfigs) == 0 {
 		return opts

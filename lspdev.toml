@@ -1,0 +1,12 @@
+# lspdev profiles for the Drun language server.
+# Build the server first (`go build -o bin/xdrun ./cmd/xdrun`) or run the
+# drun task `lsp`. `lspdev test testdata/lspdev/suites/` picks this profile up.
+version = 1
+default_profile = "xdrun"
+
+[profiles.xdrun]
+command = ["./bin/xdrun", "cmd:lsp"]
+cwd = "."
+client_profile = "vscode"
+spec = "3.17"
+timeout = "45s"

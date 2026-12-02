@@ -19,7 +19,117 @@ var (
 	semanticVersionConditionPattern = regexp.MustCompile(`^(.+?)\s+is\s+(older|newer)\s+than\s+version\s+(.+)$`)
 	fileComparisonConditionPattern  = regexp.MustCompile(`^file\s+(.+?)\s+(not\s+)?matches\s+file\s+(.+?)\s*$`)
 	portConditionPattern            = regexp.MustCompile(`^port\s+(\S+)\s+is\s+(not\s+)?open\s+on\s+(.+?)(?:\s+with\s+timeout\s+(\S+))?\s*$`)
+
+	// unsupportedConditionOperatorPattern matches symbolic comparison operators
+	// that evaluateCondition cannot evaluate. Longest alternatives come first so
+	// ">=" is reported instead of ">".
+	unsupportedConditionOperatorPattern = regexp.MustCompile(`(?:^|\s)(==|!=|<=|>=|<|>)(?:\s|$)`)
 )
+
+// unsupportedConditionOperatorPhrases lists word operators that the condition
+// evaluator does not implement. evaluateCondition used to fall through to
+// non-empty-string truthiness for all of them, so a condition such as
+// `if $path contains "x"` silently took the true branch. Multi-word operators
+// come first so the reported operator is the whole phrase.
+var unsupportedConditionOperatorPhrases = []string{
+	"does not contain",
+	"contains",
+	"does not start with",
+	"starts with",
+	"does not end with",
+	"ends with",
+	"not equals",
+	"equals",
+	"matches",
+}
+
+// validateConditionSyntax rejects a condition expression that uses a comparison
+// operator Drun does not implement, naming the operator so the spec author can
+// fix it instead of silently taking the true branch.
+//
+// Supported condition families are:
+//   - `is`, `is not`, `is empty`, `is not empty`
+//   - `file`/`folder`/`directory`/`dir` ... `exists`/`not exists`/`does not exist`
+//   - `file … [not] matches file …` (exact byte comparison)
+//   - `… is older/newer than version …`
+//   - `port … is [not] open on …`
+//   - `docker <resource> … [not] exists`
+//   - `env …` conditions
+func validateConditionSyntax(condition string) error {
+	trimmed := strings.TrimSpace(condition)
+	if trimmed == "" {
+		return nil
+	}
+
+	// Exact file comparison is the only supported form whose grammar uses one of
+	// the blocked words ("matches"), so let it through before the operator scan.
+	if fileComparisonConditionPattern.MatchString(trimmed) {
+		return nil
+	}
+
+	unquoted := stripConditionQuotedSegments(trimmed)
+	normalized := strings.Join(strings.Fields(unquoted), " ")
+
+	for _, operator := range unsupportedConditionOperatorPhrases {
+		if containsConditionPhrase(normalized, operator) {
+			return unsupportedConditionOperatorError(operator)
+		}
+	}
+	if match := unsupportedConditionOperatorPattern.FindStringSubmatch(normalized); match != nil {
+		return unsupportedConditionOperatorError(match[1])
+	}
+
+	// `exists` is only implemented after a file, folder, env, or docker subject;
+	// a bare variable test such as `if $var exists` has no evaluator branch.
+	if hasConditionSuffix(normalized, " exists") || hasConditionSuffix(normalized, " not exists") || hasConditionSuffix(normalized, " does not exist") {
+		if !hasConditionedExistsSubject(normalized) {
+			return unsupportedConditionOperatorError("exists")
+		}
+	}
+
+	return nil
+}
+
+func unsupportedConditionOperatorError(operator string) error {
+	return fmt.Errorf("unsupported condition operator %q; use \"is\" or \"is not\" for comparisons", operator)
+}
+
+// stripConditionQuotedSegments removes quoted values so operator words inside a
+// path or message cannot be mistaken for operators.
+func stripConditionQuotedSegments(s string) string {
+	var b strings.Builder
+	var quote rune
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func containsConditionPhrase(condition, phrase string) bool {
+	return strings.Contains(" "+condition+" ", " "+phrase+" ")
+}
+
+func hasConditionSuffix(condition, suffix string) bool {
+	return strings.HasSuffix(" "+condition, suffix)
+}
+
+func hasConditionedExistsSubject(condition string) bool {
+	for _, prefix := range []string{"file", "folder", "directory", "dir", "env", "docker"} {
+		if strings.HasPrefix(condition, prefix+" ") {
+			return true
+		}
+	}
+	return false
+}
 
 // evaluateFileComparisonCondition handles exact file-content comparisons:
 //
@@ -344,6 +454,10 @@ func (e *Engine) evaluateCondition(condition string, ctx *ExecutionContext) bool
 		return result
 	}
 
+	if result, handled := e.evaluateFilesystemSymlinkCondition(condition, ctx); handled {
+		return result
+	}
+
 	// Handle "folder/directory is not empty" pattern
 	if strings.Contains(condition, " is not empty") {
 		parts := strings.SplitN(condition, " is not empty", 2)
@@ -605,6 +719,40 @@ func (e *Engine) evaluateFilesystemExistsCondition(condition string, ctx *Execut
 	}
 
 	return false, false
+}
+
+// evaluateFilesystemSymlinkCondition handles the symlink predicate on a path:
+//
+//	path "bin/app.jar" is a symlink
+//	path "bin/app.jar" is not a symlink
+//
+// The check uses Lstat, so a dangling link still counts as a symlink and a
+// regular file or directory does not, even when its contents are links.
+func (e *Engine) evaluateFilesystemSymlinkCondition(condition string, ctx *ExecutionContext) (bool, bool) {
+	remainder, ok := strings.CutPrefix(strings.TrimSpace(condition), "path ")
+	if !ok {
+		return false, false
+	}
+	remainder = strings.TrimSpace(remainder)
+
+	negate := false
+	switch {
+	case strings.HasSuffix(remainder, " is not a symlink"):
+		remainder = strings.TrimSuffix(remainder, " is not a symlink")
+		negate = true
+	case strings.HasSuffix(remainder, " is a symlink"):
+		remainder = strings.TrimSuffix(remainder, " is a symlink")
+	default:
+		return false, false
+	}
+
+	path := strings.Trim(e.interpolateVariables(strings.TrimSpace(remainder), ctx), "\"'")
+	info, err := os.Lstat(e.resolveFilesystemPath(path, ctx))
+	isLink := err == nil && info.Mode()&os.ModeSymlink != 0
+	if negate {
+		return !isLink, true
+	}
+	return isLink, true
 }
 
 // conditionStringTruthy matches the final evaluation rules for a fully interpolated fragment.

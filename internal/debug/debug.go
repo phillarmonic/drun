@@ -125,6 +125,9 @@ func debugStatement(stmt ast.Statement, indent string) {
 		if s.Content != "" {
 			fmt.Printf("%s  Content: %q\n", indent, s.Content)
 		}
+		if s.Mode != "" {
+			fmt.Printf("%s  Mode: %q\n", indent, s.Mode)
+		}
 		if s.CaptureVar != "" {
 			fmt.Printf("%s  Capture: %q\n", indent, s.CaptureVar)
 		}

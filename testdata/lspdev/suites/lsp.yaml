@@ -1,0 +1,95 @@
+# yaml-language-server: $schema=https://phillarmonic.github.io/lspdev/schemas/suite.v1.json
+schema_version: 1
+name: xdrun-lsp
+description: >-
+  Exercises the Drun language server (xdrun cmd:lsp) through LSP: hover on a
+  statement keyword, navigation from a call to its task, document symbols,
+  completion, and diagnostics for a clean and a broken spec.
+target:
+  profile: xdrun
+# Drun interpolates with {$name}, so the suite uses its own marker delimiters.
+markers:
+  open: "<<"
+  close: ">>"
+spec: [3.17, "3.18"]
+client_profiles: [vscode, neovim]
+defaults:
+  timeout: 30s
+  settle: 300ms
+workspace:
+  files:
+    main.drun: |
+      version: 2.0
+
+      task "<<[build_def>>build<<build_def]>>":
+        <<[run_kw>>run<<run_kw]>> "go build ./..."
+
+      task "<<[deploy_def>>deploy<<deploy_def]>>":
+        call task "<<[build_ref>>build<<build_ref]>>"
+    broken.drun: |
+      version: 2.0
+
+      task "broken"
+        info "missing colon"
+cases:
+  - name: hover on a statement keyword
+    steps:
+      - hover: {doc: main.drun, at: run_kw}
+        assert:
+          - text: {contains: "Run a shell command"}
+          - range: run_kw
+          - no_violations: true
+
+  - name: hover over a blank line returns null
+    steps:
+      - hover: {doc: main.drun, at: {line: 1, character: 0}}
+        assert:
+          - equals: null
+            path: $
+          - no_violations: true
+
+  - name: definition of a called task
+    steps:
+      - definition: {doc: main.drun, at: build_ref}
+        assert:
+          - locations:
+              - {doc: main.drun, range: build_def}
+          - no_violations: true
+
+  - name: document symbols contain the tasks
+    steps:
+      - document_symbol: {doc: main.drun}
+        assert:
+          - symbols:
+              - name: build
+                kind: function
+              - name: deploy
+                kind: function
+                children:
+                  - {name: build, kind: method}
+          - no_violations: true
+
+  - name: completion offers keywords and task names
+    steps:
+      - completion: {doc: main.drun, at: {line: 3, character: 4}}
+        assert:
+          - labels: {include: [task, run, build, deploy]}
+          - no_violations: true
+
+  - name: a valid spec publishes no diagnostics
+    steps:
+      - diagnostics: {doc: main.drun, mode: push}
+        assert:
+          - diagnostics: {exact: true, items: []}
+          - no_violations: true
+
+  - name: a broken spec reports a parse error
+    steps:
+      - diagnostics: {doc: broken.drun, mode: push}
+        assert:
+          - diagnostics:
+              items:
+                - severity: error
+                  source: xdrun
+                  message: "expected ':'"
+          - no_violations: true

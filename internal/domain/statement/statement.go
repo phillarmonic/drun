@@ -1,5 +1,7 @@
 package statement
 
+import "time"
+
 // Statement represents a domain-level executable statement
 // This abstracts away from AST details and represents what needs to be executed
 type Statement interface {
@@ -63,7 +65,9 @@ type Shell struct {
 	CaptureVar           string
 	ServiceName          string
 	Commands             []string
+	Timeout              time.Duration // Bounds the run time; zero means no limit.
 	Attached             bool
+	Sudo                 bool // Escalate this single command rather than the task.
 	StreamOutput         bool
 	IsMultiline          bool
 	ServiceScoped        bool
@@ -79,6 +83,10 @@ type Variable struct {
 	Value     string // Interpolated value as string
 	Function  string
 	Arguments []string
+
+	// CaptureList stores shell output as one list element per line instead
+	// of a single string.
+	CaptureList bool
 }
 
 func (v *Variable) Type() StatementType { return TypeVariable }
@@ -320,6 +328,7 @@ type File struct {
 	Target       string
 	Source       string
 	Content      string
+	Mode         string // octal permission for write/append, empty means the default
 	CaptureVar   string
 	IsDir        bool
 }

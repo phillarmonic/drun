@@ -14,6 +14,10 @@ type VariableStatement struct {
 	Function  string
 	Arguments []string
 	Token     lexer.Token
+
+	// CaptureList marks `capture from shell ... as list $var`, which stores
+	// each output line as one list element instead of one string.
+	CaptureList bool
 }
 
 func (vs *VariableStatement) statementNode() {}
@@ -44,6 +48,18 @@ func (vs *VariableStatement) String() string {
 			out.WriteString(" ")
 			out.WriteString(strings.Join(vs.Arguments, " "))
 		}
+	case "capture_shell":
+		out.WriteString("capture from shell")
+		if vs.Value != nil {
+			out.WriteString(" \"")
+			out.WriteString(vs.Value.String())
+			out.WriteString("\"")
+		}
+		out.WriteString(" as ")
+		if vs.CaptureList {
+			out.WriteString("list ")
+		}
+		out.WriteString(vs.Variable)
 	default:
 		out.WriteString(vs.Operation)
 		out.WriteString(" ")

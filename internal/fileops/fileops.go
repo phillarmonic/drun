@@ -5,8 +5,23 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
+
+// DefaultMode is the permission applied to a file created by write or append
+// when no mode clause is given. It keeps generated secrets private.
+const DefaultMode os.FileMode = 0o600
+
+// ParseMode reads an octal permission string such as "0644" and returns it as
+// an os.FileMode. It rejects anything that is not an octal permission.
+func ParseMode(mode string) (os.FileMode, error) {
+	value, err := strconv.ParseUint(mode, 8, 32)
+	if err != nil || value > 0o777 {
+		return DefaultMode, fmt.Errorf("invalid file mode %q: expected an octal permission such as \"0644\"", mode)
+	}
+	return os.FileMode(value), nil
+}
 
 // FileOperation represents a file system operation
 type FileOperation struct {
@@ -15,7 +30,25 @@ type FileOperation struct {
 	Target       string            // target file/directory path
 	Source       string            // source path (for copy/move operations)
 	Content      string            // content (for write/append operations)
+	Mode         string            // octal permission for write/append (empty means DefaultMode)
 	IsDir        bool              // whether the operation is on a directory
+}
+
+// fileMode resolves the permission bits for a write or append.
+func (op *FileOperation) fileMode() (os.FileMode, error) {
+	if op.Mode == "" {
+		return DefaultMode, nil
+	}
+	return ParseMode(op.Mode)
+}
+
+// applyExplicitMode forces a requested mode onto a file that already existed,
+// because the creation mode of an open call only applies to new files.
+func (op *FileOperation) applyExplicitMode(mode os.FileMode) error {
+	if op.Mode == "" {
+		return nil
+	}
+	return os.Chmod(op.Target, mode)
 }
 
 // Execute performs the file operation
@@ -43,12 +76,16 @@ func (op *FileOperation) Execute(dryRun bool) (*Result, error) {
 		return op.executeDelete()
 	case "read":
 		return op.executeRead()
+	case "readlink":
+		return op.executeReadlink()
 	case "write":
 		return op.executeWrite()
 	case "append":
 		return op.executeAppend()
 	case "replace":
 		return op.executeReplace()
+	case "symlink":
+		return op.executeSymlink()
 	default:
 		return nil, fmt.Errorf("unknown file operation: %s", op.Type)
 	}
@@ -84,12 +121,16 @@ func (op *FileOperation) getDescription() string {
 		return fmt.Sprintf("file '%s'", op.Target)
 	case "read":
 		return fmt.Sprintf("file '%s'", op.Target)
+	case "readlink":
+		return fmt.Sprintf("'%s'", op.Target)
 	case "write":
 		return fmt.Sprintf("content to file '%s'", op.Target)
 	case "append":
 		return fmt.Sprintf("content to file '%s'", op.Target)
 	case "replace":
 		return fmt.Sprintf("values in file '%s'", op.Target)
+	case "symlink":
+		return fmt.Sprintf("'%s' at '%s'", op.Source, op.Target)
 	default:
 		return op.Target
 	}
@@ -278,6 +319,27 @@ func (op *FileOperation) executeRead() (*Result, error) {
 	return result, nil
 }
 
+// executeReadlink reads where a symbolic link points without following it.
+// Reading a link whose target is missing still succeeds, so an installer can
+// report the broken link instead of failing the whole run.
+func (op *FileOperation) executeReadlink() (*Result, error) {
+	result := &Result{
+		Operation: op.Type,
+		Target:    op.Target,
+	}
+
+	target, err := os.Readlink(op.Target)
+	if err != nil {
+		result.Message = fmt.Sprintf("Failed to read link '%s': %v", op.Target, err)
+		return result, err
+	}
+
+	result.Success = true
+	result.Content = target
+	result.Message = fmt.Sprintf("Link '%s' points at '%s'", op.Target, target)
+	return result, nil
+}
+
 // executeWrite writes content to a file (overwrites existing content)
 func (op *FileOperation) executeWrite() (*Result, error) {
 	result := &Result{
@@ -295,9 +357,19 @@ func (op *FileOperation) executeWrite() (*Result, error) {
 		}
 	}
 
-	err := os.WriteFile(op.Target, []byte(op.Content), 0o600)
+	mode, err := op.fileMode()
 	if err != nil {
 		result.Message = fmt.Sprintf("Failed to write to file '%s': %v", op.Target, err)
+		return result, err
+	}
+
+	if err = os.WriteFile(op.Target, []byte(op.Content), mode); err != nil {
+		result.Message = fmt.Sprintf("Failed to write to file '%s': %v", op.Target, err)
+		return result, err
+	}
+
+	if err = op.applyExplicitMode(mode); err != nil {
+		result.Message = fmt.Sprintf("Failed to set mode on file '%s': %v", op.Target, err)
 		return result, err
 	}
 
@@ -323,7 +395,13 @@ func (op *FileOperation) executeAppend() (*Result, error) {
 		}
 	}
 
-	file, err := os.OpenFile(op.Target, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	mode, err := op.fileMode()
+	if err != nil {
+		result.Message = fmt.Sprintf("Failed to open file '%s' for appending: %v", op.Target, err)
+		return result, err
+	}
+
+	file, err := os.OpenFile(op.Target, os.O_APPEND|os.O_CREATE|os.O_WRONLY, mode)
 	if err != nil {
 		result.Message = fmt.Sprintf("Failed to open file '%s' for appending: %v", op.Target, err)
 		return result, err
@@ -333,6 +411,11 @@ func (op *FileOperation) executeAppend() (*Result, error) {
 	_, err = file.WriteString(op.Content)
 	if err != nil {
 		result.Message = fmt.Sprintf("Failed to append to file '%s': %v", op.Target, err)
+		return result, err
+	}
+
+	if err = op.applyExplicitMode(mode); err != nil {
+		result.Message = fmt.Sprintf("Failed to set mode on file '%s': %v", op.Target, err)
 		return result, err
 	}
 
@@ -389,6 +472,53 @@ func (op *FileOperation) executeReplace() (*Result, error) {
 
 	result.Success = true
 	result.Message = fmt.Sprintf("Updated file '%s'", op.Target)
+	return result, nil
+}
+
+// executeSymlink creates a symbolic link at Target pointing at Source.
+//
+// An existing symlink is replaced, but a regular file or directory at Target is
+// refused: silently unlinking a real file would destroy data the caller did not
+// ask to touch. The link target itself is never inspected, so a dangling link is
+// a valid result.
+func (op *FileOperation) executeSymlink() (*Result, error) {
+	result := &Result{
+		Operation: op.Type,
+		Target:    op.Target,
+		Source:    op.Source,
+	}
+
+	dir := filepath.Dir(op.Target)
+	if dir != "." {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			result.Message = fmt.Sprintf("Failed to create parent directory for '%s': %v", op.Target, err)
+			return result, err
+		}
+	}
+
+	info, err := os.Lstat(op.Target)
+	switch {
+	case err == nil && info.Mode()&os.ModeSymlink == 0:
+		err = fmt.Errorf("refusing to replace '%s': it already exists and is not a symlink", op.Target)
+		result.Message = err.Error()
+		return result, err
+	case err == nil:
+		if removeErr := os.Remove(op.Target); removeErr != nil {
+			result.Message = fmt.Sprintf("Failed to replace link '%s': %v", op.Target, removeErr)
+			return result, removeErr
+		}
+	case !os.IsNotExist(err):
+		result.Message = fmt.Sprintf("Failed to inspect '%s': %v", op.Target, err)
+		return result, err
+	}
+
+	if err = os.Symlink(op.Source, op.Target); err != nil {
+		result.Message = fmt.Sprintf("Failed to create symlink '%s' at '%s': %v", op.Source, op.Target, err)
+		return result, err
+	}
+
+	result.Success = true
+	result.Message = fmt.Sprintf("Linked '%s' at '%s'", op.Source, op.Target)
 	return result, nil
 }
 
@@ -530,10 +660,29 @@ func DeleteFile(path string) (*Result, error) {
 	return op.Execute(false)
 }
 
+// CreateSymlink creates a symbolic link at linkPath pointing at target
+func CreateSymlink(target, linkPath string) (*Result, error) {
+	op := &FileOperation{
+		Type:   "symlink",
+		Source: target,
+		Target: linkPath,
+	}
+	return op.Execute(false)
+}
+
 // ReadFile reads the content of a file
 func ReadFile(path string) (*Result, error) {
 	op := &FileOperation{
 		Type:   "read",
+		Target: path,
+	}
+	return op.Execute(false)
+}
+
+// Readlink reads where a symbolic link points without following it
+func Readlink(path string) (*Result, error) {
+	op := &FileOperation{
+		Type:   "readlink",
 		Target: path,
 	}
 	return op.Execute(false)

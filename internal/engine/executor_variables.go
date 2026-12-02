@@ -179,6 +179,16 @@ func (e *Engine) executeCaptureShellStatement(varStmt *statement.Variable, ctx *
 	value := strings.TrimSpace(result.Stdout)
 	ctx.Variables[varName] = value
 
+	// A list capture keeps each output line as its own element, so spaces
+	// inside a line survive iteration. The text form above stays available
+	// for interpolation.
+	if varStmt.CaptureList {
+		if ctx.Lists == nil {
+			ctx.Lists = make(map[string][]string)
+		}
+		ctx.Lists[varName] = splitCapturedLines(result.Stdout)
+	}
+
 	if e.dryRun {
 		_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would capture %s from shell: %s\n",
 			varName, value)
@@ -186,11 +196,33 @@ func (e *Engine) executeCaptureShellStatement(varStmt *statement.Variable, ctx *
 	}
 
 	if e.verbose {
-		_, _ = fmt.Fprintf(e.output, "📥  Captured %s from shell: %s\n",
-			varName, value)
+		if varStmt.CaptureList {
+			_, _ = fmt.Fprintf(e.output, "📥  Captured %d lines in %s from shell\n",
+				len(ctx.Lists[varName]), varName)
+		} else {
+			_, _ = fmt.Fprintf(e.output, "📥  Captured %s from shell: %s\n",
+				varName, value)
+		}
 	}
 
 	return nil
+}
+
+// splitCapturedLines turns captured stdout into one element per line. A
+// trailing newline ends the last line instead of adding an empty element,
+// and a CRLF terminator loses only its carriage return, so spaces inside a
+// line are preserved exactly.
+func splitCapturedLines(stdout string) []string {
+	trimmed := strings.TrimRight(stdout, "\r\n")
+	if trimmed == "" {
+		return nil
+	}
+
+	lines := strings.Split(trimmed, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSuffix(line, "\r")
+	}
+	return lines
 }
 
 // applyTransformation applies a transformation function to a value

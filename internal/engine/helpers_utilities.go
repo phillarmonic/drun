@@ -205,10 +205,14 @@ func (e *Engine) executeSingleLineShell(shellStmt *statement.Shell, ctx *Executi
 	}
 
 	if e.dryRun {
+		elevation := ""
+		if shellStmt.Sudo {
+			elevation = " with sudo"
+		}
 		if svcCtx != nil {
-			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute shell command in service '%s' (%s): %s\n", svcCtx.Name, svcCtx.Path, interpolatedCommand)
+			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute shell command in service '%s' (%s)%s: %s\n", svcCtx.Name, svcCtx.Path, elevation, interpolatedCommand)
 		} else {
-			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute shell command: %s\n", interpolatedCommand)
+			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would execute shell command%s: %s\n", elevation, interpolatedCommand)
 		}
 		if shellStmt.CaptureVar != "" {
 			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would capture output as: %s\n", shellStmt.CaptureVar)
@@ -221,6 +225,8 @@ func (e *Engine) executeSingleLineShell(shellStmt *statement.Shell, ctx *Executi
 	// Configure shell options based on the action type and platform configuration
 	opts := e.getPlatformShellConfig(ctx)
 	opts.Attached = shellStmt.Attached
+	opts.Sudo = shellStmt.Sudo
+	opts.Timeout = shellStmt.Timeout
 	opts.CaptureOutput = !shellStmt.Attached
 	opts.StreamOutput = shellStmt.StreamOutput || shellStmt.Attached
 	if shouldBufferShellOutput(ctx, shellStmt) {

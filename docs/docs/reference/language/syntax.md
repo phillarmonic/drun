@@ -183,7 +183,7 @@ project "myapp":
 ```
 
 - **`on drun setup`**: Executes once at the very beginning of drun execution (before any tasks)
-- **`on drun teardown`**: Executes once at the very end of drun execution (after all tasks complete)
+- **`on drun teardown`**: Executes once at the very end of drun execution (after all tasks complete), whether the run succeeded or failed
 
 #### Execution Order
 
@@ -194,6 +194,32 @@ When both types of lifecycle hooks are present, they execute in this order:
 3. **Task execution** - The actual task(s)
 4. **`after any task`** - After target task (once per task)
 5. **`on drun teardown`** - Tool shutdown (once)
+
+Teardown is cleanup, so it runs on both outcomes. A task that fails still runs
+its `on drun teardown` hooks before the command exits, and the run keeps the
+failure's exit status: a teardown hook that fails is reported as a warning but
+never replaces the task's error or turns a failed run into a successful one.
+That is what lets a pipeline tear down a compose stack or a temporary
+directory without wrapping the work in `trap`. Setup is the one exception:
+when `on drun setup` itself fails there is nothing to tear down, so teardown is
+skipped.
+
+#### Interrupts
+
+Ctrl+C cancels the run instead of killing `xdrun` on the spot. drun stops the
+running child, runs the task's `finally` block and its `on drun teardown`
+hooks, then exits with the signal status: 130 for SIGINT and 143 for SIGTERM.
+Cleanup is not interruptible, so a teardown that takes a moment still finishes.
+
+A plain `run`, `exec`, `shell`, or `capture` child starts in its own process
+group, and that whole group is stopped. A command that started a background
+server therefore does not leave it running after the interrupt. An `attached`
+child stays in the terminal's foreground group, because moving it to a
+background group would make its stdin reads stop; the terminal delivers Ctrl+C
+to it directly.
+
+Pressing Ctrl+C a second time restores the default handler and terminates
+`xdrun` immediately, for the case where cleanup itself is stuck.
 
 #### Use Cases
 
@@ -557,6 +583,16 @@ capture from shell "df -h /" as $disk_usage
 capture from shell "whoami" as $current_user
 ```
 
+Add `list` before the variable name to store the output as one element per line instead of one string:
+
+```drun
+capture from shell "ls -1 build/*.jar" as list $artifacts
+```
+
+The trailing newline ends the last line rather than adding an empty element, a CRLF terminator loses only its
+carriage return, and spaces inside a line are preserved exactly. The captured text is stored as well, so
+`{$artifacts}` still interpolates the trimmed output.
+
 #### Multiline Shell Command Capture
 
 For complex shell operations that span multiple commands, use the multiline syntax:
@@ -567,6 +603,9 @@ capture from shell as $<variable>:
   <command2>
   <command3>
 ```
+
+The block form accepts the same `list` modifier (`capture from shell as list $<variable>:`), which stores one
+element per output line of the whole script.
 
 **Examples:**
 
@@ -652,6 +691,41 @@ else:
   error "Invalid deployment conditions"
 ```
 
+#### Condition Operators
+
+`if` and `when` evaluate a fixed set of condition forms. A condition that uses
+any other comparison operator is rejected before a branch runs, with an error
+that names the operator, so the task exits non-zero instead of silently taking
+the true branch.
+
+| Form | Example |
+| --- | --- |
+| Equality | `if $environment is "production":` |
+| Inequality | `if $environment is not "production":` |
+| Empty / not empty | `if $files is not empty:` |
+| File or folder existence | `if file "go.mod" exists:`, `if folder "dist" does not exist:` |
+| Exact file comparison | `if file "a.json" matches file "b.json":` |
+| Stable version ordering | `if $version is older than version "{$latest}":` |
+| TCP port probe | `if port 5432 is open on "localhost":` |
+| Docker resource | `if docker network "proxy" exists:` |
+| Environment variable | `if env CI exists:`, `if env NODE_ENV is "production":` |
+
+Unsupported operators such as `contains`, `starts with`, `ends with`, `matches`
+(outside a `file … matches file …` comparison), `==`, `!=`, `<`, `>`, `<=`, and
+`>=` are rejected:
+
+```drun
+if $path contains "src":
+  info "This branch never runs"
+```
+
+```text
+error: in if condition: unsupported condition operator "contains"; use "is" or "is not" for comparisons
+```
+
+Tool-version checks such as `if node version >= "16":` are detection statements,
+not conditions, and keep their comparison operators.
+
 #### Enhanced If-Else Chains  *New*
 
 drun v2 supports natural `else if` syntax for cleaner conditional logic:
@@ -660,15 +734,15 @@ drun v2 supports natural `else if` syntax for cleaner conditional logic:
 task "deployment strategy":
   requires $environment from ["dev", "staging", "production"]
 
-  if $environment == "production":
+  if $environment is "production":
     info " Production deployment"
     set $replicas to 5
     set $timeout to "300s"
-  else if $environment == "staging":
+  else if $environment is "staging":
     info " Staging deployment"
     set $replicas to 3
     set $timeout to "180s"
-  else if $environment == "dev":
+  else if $environment is "dev":
     info " Development deployment"
     set $replicas to 1
     set $timeout to "60s"

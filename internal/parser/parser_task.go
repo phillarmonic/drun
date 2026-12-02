@@ -152,8 +152,9 @@ taskBodyLoop:
 			// Special handling for RUN token - check context
 			if p.curToken.Type == lexer.RUN {
 				// Look ahead to determine if this is shell or docker command
-				if p.peekToken.Type == lexer.STRING || p.peekToken.Type == lexer.COLON || p.peekToken.Type == lexer.IN {
-					// This is "run 'command'" or "run:" - shell command
+				if p.peekToken.Type == lexer.STRING || p.peekToken.Type == lexer.COLON || p.peekToken.Type == lexer.IN || p.peekToken.Type == lexer.TIMEOUT || p.peekToken.Type == lexer.WITH {
+					// This is "run 'command'", "run:", "run timeout ...:" or
+					// "run with sudo ...:" - shell command
 					shell := p.parseShellStatement()
 					if shell != nil {
 						stmt.Body = append(stmt.Body, shell)
@@ -187,7 +188,7 @@ taskBodyLoop:
 						stmt.Body = append(stmt.Body, git)
 					}
 				default:
-					p.addError("ambiguous 'create' statement - specify 'branch', 'tag', 'file', 'dir', 'directory', or 'folder'")
+					p.addError("ambiguous 'create' statement - specify 'branch', 'tag', 'file', 'dir', 'directory', 'folder', or 'symlink'")
 				}
 			} else {
 				git := p.parseGitStatement()

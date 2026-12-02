@@ -16,6 +16,7 @@ var functionHoverEntries = []hoverEntry{
 	{"pwd", `{pwd}`, "Working directory", "Returns the current working directory. Pass `'basename'` to return only the final path segment."},
 	{"hostname", `{hostname}`, "System hostname", "Returns the machine hostname."},
 	{"os", `{os}`, "Operating system", "Returns the operating system drun is running on: `windows`, `linux`, or `darwin`."},
+	{"arch", `{arch}`, "CPU architecture", "Returns the CPU architecture the `xdrun` binary was built for: `amd64`, `arm64`, or `386`."},
 	{"shell", `{shell}`, "Active shell", "Returns the shell drun executes commands with, such as `bash`, `zsh`, `pwsh`, `powershell`, or `cmd`."},
 	{"start progress", `{start progress('message')}`, "Begin a progress report", "Starts a progress indicator with an initial message. Pass an optional second argument to name the tracker when using more than one."},
 	{"update progress", `{update progress(50, 'message')}`, "Update a progress report", "Updates the progress percentage (0-100) and message. Pass an optional third argument to target a named tracker."},

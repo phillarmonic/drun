@@ -62,12 +62,12 @@ if enabled:
 if not maintenance_mode:
   accept traffic
 
-# Comparison conditions
-if replicas > 0:
-  scale deployment
+# String comparisons
+if $environment is "production":
+  use production settings
 
-if version >= "2.0.0":
-  use new features
+if $environment is not "staging":
+  warn "Unexpected environment: {$environment}"
 
 # Empty/non-empty conditions
 if $features is empty:
@@ -258,6 +258,17 @@ if directory "$HOME/.cache/example" does not exist:
 `folder`, `directory`, and `dir` are interchangeable. The negative existence
 forms `not exists` and `does not exist` are also equivalent.
 
+`path "<link>" is a symlink` branches on the link itself: a dangling link is
+still a symlink, and a regular file at the same path is not. Pair it with
+`readlink` when the branch also needs the stored target.
+
+```drun
+if path "bin/app.jar" is a symlink:
+  info "already linked"
+else:
+  create symlink "releases/current/app.jar" at "bin/app.jar"
+```
+
 #### Port Conditions
 
 A port condition probes a TCP port natively (no external tools) and branches on
@@ -341,6 +352,16 @@ for each item at index in collection:
   `"a b c"` iterates as `a`, `b`, `c`.
 - **Typed list parameter** (`accepts $items as list of strings`): iterates the
   list elements.
+- **Captured list** (`capture from shell "..." as list $lines`): iterates one
+  element per output line, so a line keeps the spaces inside it —
+  `echo 'a b'` contributes the single element `a b`, not `a` and `b`.
+
+```drun
+task "check branches":
+  capture from shell "git branch --format='%(refname:short)'" as list $branches
+  for each $branch in $branches:
+    info "Branch: {$branch}"
+```
 
 ##### Other loop forms
 

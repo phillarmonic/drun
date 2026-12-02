@@ -3,6 +3,7 @@ package ast
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/phillarmonic/drun/v2/internal/lexer"
 )
@@ -15,7 +16,9 @@ type ShellStatement struct {
 	ServiceName          string
 	Commands             []string
 	Token                lexer.Token
+	Timeout              time.Duration // Bounds the run time; zero means no limit.
 	Attached             bool
+	Sudo                 bool // Escalate this single command rather than the task.
 	StreamOutput         bool
 	IsMultiline          bool
 	ServiceScoped        bool
@@ -33,6 +36,9 @@ func (ss *ShellStatement) String() string {
 			} else {
 				prefix += " in service " + ss.ServiceName
 			}
+		}
+		if ss.Sudo {
+			prefix += " with sudo"
 		}
 		out = prefix + ":"
 		if ss.CaptureVar != "" {
@@ -60,8 +66,12 @@ func (ss *ShellStatement) String() string {
 	if ss.CaptureVar != "" {
 		return fmt.Sprintf("%s \"%s\" as %s", prefix, ss.Command, ss.CaptureVar)
 	}
+	modifiers := ""
 	if ss.Attached {
-		return fmt.Sprintf("%s \"%s\" attached", prefix, ss.Command)
+		modifiers += " attached"
 	}
-	return fmt.Sprintf("%s \"%s\"", prefix, ss.Command)
+	if ss.Sudo {
+		modifiers += " with sudo"
+	}
+	return fmt.Sprintf("%s \"%s\"%s", prefix, ss.Command, modifiers)
 }

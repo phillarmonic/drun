@@ -2,8 +2,10 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/phillarmonic/drun/v2/internal/ast"
+	"github.com/phillarmonic/drun/v2/internal/fileops"
 	"github.com/phillarmonic/drun/v2/internal/lexer"
 )
 
@@ -25,6 +27,8 @@ func (p *Parser) parseFileStatement() *ast.FileStatement {
 		return p.parseDeleteStatement(stmt)
 	case "read":
 		return p.parseReadStatement(stmt)
+	case "readlink":
+		return p.parseReadlinkStatement(stmt)
 	case "write":
 		return p.parseWriteStatement(stmt)
 	case "append":
@@ -43,8 +47,23 @@ func (p *Parser) parseFileStatement() *ast.FileStatement {
 
 // parseCreateStatement parses "create file/dir/directory/folder" statements.
 func (p *Parser) parseCreateStatement(stmt *ast.FileStatement) *ast.FileStatement {
-	// Expect: create file "path" or create dir "path" or create directory "path"
+	// Expect: create file "path", create dir "path", or create symlink "target" at "link"
 	switch p.peekToken.Type {
+	case lexer.SYMLINK:
+		p.nextToken() // consume SYMLINK
+		stmt.Action = "symlink"
+		if !p.expectPeek(lexer.STRING) {
+			return nil
+		}
+		stmt.Source = p.curToken.Literal
+		if !p.expectPeek(lexer.AT) {
+			return nil
+		}
+		if !p.expectPeek(lexer.STRING) {
+			return nil
+		}
+		stmt.Target = p.curToken.Literal
+		return stmt
 	case lexer.FILE:
 		p.nextToken() // consume FILE
 		stmt.IsDir = false
@@ -54,6 +73,8 @@ func (p *Parser) parseCreateStatement(stmt *ast.FileStatement) *ast.FileStatemen
 	case lexer.IDENT:
 		p.nextToken() // consume IDENT
 		switch p.curToken.Literal {
+		case "temp":
+			return p.parseCreateTempDirStatement(stmt)
 		case "file":
 			stmt.IsDir = false
 		case "dir", "directory", "folder":
@@ -71,6 +92,39 @@ func (p *Parser) parseCreateStatement(stmt *ast.FileStatement) *ast.FileStatemen
 		return nil
 	}
 	stmt.Target = p.curToken.Literal
+
+	return stmt
+}
+
+// parseCreateTempDirStatement parses "create temp dir as $dir". The directory
+// is unique and lives until the run ends, when Drun removes it.
+func (p *Parser) parseCreateTempDirStatement(stmt *ast.FileStatement) *ast.FileStatement {
+	switch p.peekToken.Type {
+	case lexer.DIR, lexer.DIRECTORY:
+		p.nextToken() // consume DIR/DIRECTORY
+	case lexer.IDENT:
+		switch p.peekToken.Literal {
+		case "dir", "directory", "folder":
+			p.nextToken() // consume dir/directory/folder
+		default:
+			p.addError(fmt.Sprintf("expected 'dir' after 'create temp', got %q", p.peekToken.Literal))
+			return nil
+		}
+	default:
+		p.addError(fmt.Sprintf("expected 'dir' after 'create temp', got %s", p.peekToken.Type))
+		return nil
+	}
+
+	stmt.Action = "temp_dir"
+	stmt.IsDir = true
+
+	if !p.expectPeek(lexer.AS) {
+		return nil
+	}
+	if !p.expectPeekVariableName() {
+		return nil
+	}
+	stmt.CaptureVar = p.getVariableName()
 
 	return stmt
 }
@@ -198,33 +252,28 @@ func (p *Parser) parseReadStatement(stmt *ast.FileStatement) *ast.FileStatement 
 	return stmt
 }
 
-// parseWriteStatement parses "write" statements
-func (p *Parser) parseWriteStatement(stmt *ast.FileStatement) *ast.FileStatement {
-	// Expect: write "content" to file "path"
-	if !p.expectPeek(lexer.STRING) {
-		return nil
-	}
-	stmt.Content = p.curToken.Literal
-
-	if !p.expectPeek(lexer.TO) {
-		return nil
-	}
-
-	if !p.expectPeekFileKeyword() {
-		return nil
-	}
-
+// parseReadlinkStatement parses "readlink" statements
+func (p *Parser) parseReadlinkStatement(stmt *ast.FileStatement) *ast.FileStatement {
+	// Expect: readlink "link" as variable
 	if !p.expectPeek(lexer.STRING) {
 		return nil
 	}
 	stmt.Target = p.curToken.Literal
+
+	if !p.expectPeek(lexer.AS) {
+		return nil
+	}
+	if !p.expectPeekVariableName() {
+		return nil
+	}
+	stmt.CaptureVar = p.getVariableName()
 
 	return stmt
 }
 
-// parseAppendStatement parses "append" statements
-func (p *Parser) parseAppendStatement(stmt *ast.FileStatement) *ast.FileStatement {
-	// Expect: append "content" to file "path"
+// parseWriteStatement parses "write" statements
+func (p *Parser) parseWriteStatement(stmt *ast.FileStatement) *ast.FileStatement {
+	// Expect: write "content" to file "path" [with mode "0644"]
 	if !p.expectPeek(lexer.STRING) {
 		return nil
 	}
@@ -242,6 +291,58 @@ func (p *Parser) parseAppendStatement(stmt *ast.FileStatement) *ast.FileStatemen
 		return nil
 	}
 	stmt.Target = p.curToken.Literal
+
+	return p.parseFileModeClause(stmt)
+}
+
+// parseAppendStatement parses "append" statements
+func (p *Parser) parseAppendStatement(stmt *ast.FileStatement) *ast.FileStatement {
+	// Expect: append "content" to file "path" [with mode "0644"]
+	if !p.expectPeek(lexer.STRING) {
+		return nil
+	}
+	stmt.Content = p.curToken.Literal
+
+	if !p.expectPeek(lexer.TO) {
+		return nil
+	}
+
+	if !p.expectPeekFileKeyword() {
+		return nil
+	}
+
+	if !p.expectPeek(lexer.STRING) {
+		return nil
+	}
+	stmt.Target = p.curToken.Literal
+
+	return p.parseFileModeClause(stmt)
+}
+
+// parseFileModeClause parses the optional "with mode <octal>" suffix of write
+// and append. Without the clause the file keeps the default 0600 mode.
+func (p *Parser) parseFileModeClause(stmt *ast.FileStatement) *ast.FileStatement {
+	if p.peekToken.Type != lexer.WITH {
+		return stmt
+	}
+	p.nextToken() // consume WITH
+
+	if p.peekToken.Type != lexer.IDENT || !strings.EqualFold(p.peekToken.Literal, "mode") {
+		p.addError(fmt.Sprintf("expected 'mode' after 'with', got %s", p.peekToken.Type))
+		return nil
+	}
+	p.nextToken() // consume mode
+
+	if !p.expectPeek(lexer.STRING) {
+		return nil
+	}
+
+	mode := p.curToken.Literal
+	if _, err := fileops.ParseMode(mode); err != nil {
+		p.addError(err.Error())
+		return nil
+	}
+	stmt.Mode = mode
 
 	return stmt
 }

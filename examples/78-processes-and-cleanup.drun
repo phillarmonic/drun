@@ -1,0 +1,58 @@
+version: 2.0
+
+# Example 78: Processes and cleanup
+# The statements that let a wrapper script stop being a wrapper script:
+#   create temp dir as $dir                 unique scratch directory, removed when the run ends
+#   write ... with mode "0644"              choose the permission bits per file
+#   create symlink "<target>" at "<link>"   atomic link, replacing an existing one
+#   readlink "<link>" as $var               read the stored target without following it
+#   capture from shell "..." as list $var   one element per output line
+#   run "..." timeout "5s"                  bound how long a command may run
+#   on drun teardown:                       runs on success, failure, and interrupt
+# Everything the walkthrough writes lives inside its temp directory, so the
+# example is safe to run repeatedly and leaves no files behind.
+
+project "processes-and-cleanup":
+
+  # Teardown runs after the task and before the temp directory is deleted, so
+  # it is the place to read a leftover log or artifact one last time.
+  on drun teardown:
+    info "Teardown: drun removes this run's temp directories after this hook"
+
+task "default" means "Describe the processes and cleanup example":
+  info "Run 'walkthrough' to exercise a temp dir, a file mode, a symlink, list capture, and a timeout."
+  info "Run 'failing' to watch teardown cleanup after an intentional failure."
+
+task "walkthrough" means "Exercise scratch work, a symlink, list capture, and a timeout":
+  create temp dir as $workspace
+  info "Working in {$workspace}"
+
+  # 0600 is the default; shared files and launchers name their own bits.
+  write "console.log('release');" to file "{workspace}/app.js" with mode "0644"
+
+  # The target stays relative to the link, and a link that is already there is replaced.
+  create symlink "app.js" at "{workspace}/current.js"
+  readlink "{workspace}/current.js" as $linked
+
+  # One element per output line, so the spaces inside each line survive intact.
+  capture from shell "echo alpha one
+echo beta two" as list $lines
+  for each $line in $lines:
+    info "Captured line: {$line}"
+
+  # A command that cannot outlive its timeout.
+  run "echo build finished" timeout "5s"
+
+  if path "{workspace}/current.js" is a symlink:
+    info "{workspace}/current.js stores the target {$linked}"
+  else:
+    info "Nothing to inspect at {workspace}/current.js"
+
+  success "Walkthrough complete; the temp directory disappears when the run ends"
+
+task "failing" means "Fail on purpose so teardown cleanup is visible":
+  create temp dir as $workspace
+  write "half-written report" to file "{workspace}/report.txt" with mode "0644"
+  info "Simulating a failing step in {$workspace}"
+
+  fail "intentional failure: teardown still runs and the temp directory is still removed"

@@ -3,6 +3,7 @@ package fileops
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -399,5 +400,265 @@ func TestDryRun(t *testing.T) {
 	// Verify message contains dry run indicator
 	if !strings.Contains(result.Message, "[DRY RUN]") {
 		t.Errorf("Expected dry run message to contain '[DRY RUN]', got: %s", result.Message)
+	}
+}
+
+func TestWriteFileDefaultMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are not POSIX on Windows")
+	}
+
+	path := filepath.Join(t.TempDir(), "generated-secret.txt")
+	if _, err := WriteFile(path, "token"); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Failed to stat written file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("default mode = %04o, want 0600", got)
+	}
+}
+
+func TestWriteFileExplicitMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are not POSIX on Windows")
+	}
+
+	path := filepath.Join(t.TempDir(), "shared.conf")
+	op := &FileOperation{
+		Type:    "write",
+		Target:  path,
+		Content: "shared config",
+		Mode:    "0644",
+	}
+	if _, err := op.Execute(false); err != nil {
+		t.Fatalf("write with explicit mode failed: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Failed to stat written file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Errorf("explicit mode = %04o, want 0644", got)
+	}
+}
+
+func TestAppendToFileExplicitMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are not POSIX on Windows")
+	}
+
+	path := filepath.Join(t.TempDir(), "desktop-entry.desktop")
+	op := &FileOperation{
+		Type:    "append",
+		Target:  path,
+		Content: "[Desktop Entry]\n",
+		Mode:    "0644",
+	}
+	if _, err := op.Execute(false); err != nil {
+		t.Fatalf("append with explicit mode failed: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Failed to stat appended file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Errorf("explicit mode = %04o, want 0644", got)
+	}
+}
+
+func TestWriteFileExplicitModeAppliesToExistingFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("permission bits are not POSIX on Windows")
+	}
+
+	path := filepath.Join(t.TempDir(), "rewritten.conf")
+	if _, err := WriteFile(path, "secret"); err != nil {
+		t.Fatalf("initial write failed: %v", err)
+	}
+
+	op := &FileOperation{
+		Type:    "write",
+		Target:  path,
+		Content: "shared",
+		Mode:    "0644",
+	}
+	if _, err := op.Execute(false); err != nil {
+		t.Fatalf("rewrite with explicit mode failed: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Failed to stat rewritten file: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o644 {
+		t.Errorf("mode after rewrite = %04o, want 0644", got)
+	}
+}
+
+func TestParseMode(t *testing.T) {
+	valid := map[string]os.FileMode{
+		"0644": 0o644,
+		"0600": 0o600,
+		"755":  0o755,
+	}
+	for input, want := range valid {
+		got, err := ParseMode(input)
+		if err != nil {
+			t.Errorf("ParseMode(%q) returned error: %v", input, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("ParseMode(%q) = %04o, want %04o", input, got, want)
+		}
+	}
+
+	for _, input := range []string{"", "0o644", "rw-r--r--", "0799", "1000"} {
+		if _, err := ParseMode(input); err == nil {
+			t.Errorf("ParseMode(%q) accepted an invalid mode", input)
+		}
+	}
+}
+
+func TestCreateSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs privileges on Windows")
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "current.jar")
+	if _, err := WriteFile(target, "payload"); err != nil {
+		t.Fatalf("seed target: %v", err)
+	}
+	link := filepath.Join(dir, "bin", "app.jar")
+
+	if _, err := CreateSymlink(target, link); err != nil {
+		t.Fatalf("CreateSymlink failed: %v", err)
+	}
+
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatalf("lstat link: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link mode = %v, want a symlink", info.Mode())
+	}
+
+	got, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("readlink: %v", err)
+	}
+	if got != target {
+		t.Errorf("link points at %q, want %q", got, target)
+	}
+
+	data, err := os.ReadFile(link)
+	if err != nil {
+		t.Fatalf("read through link: %v", err)
+	}
+	if string(data) != "payload" {
+		t.Errorf("content through link = %q, want %q", data, "payload")
+	}
+}
+
+func TestCreateSymlinkReplacesExistingLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs privileges on Windows")
+	}
+
+	dir := t.TempDir()
+	first := filepath.Join(dir, "v1.jar")
+	second := filepath.Join(dir, "v2.jar")
+	for _, path := range []string{first, second} {
+		if _, err := WriteFile(path, filepath.Base(path)); err != nil {
+			t.Fatalf("seed %s: %v", path, err)
+		}
+	}
+	untouched := filepath.Join(dir, "keep.txt")
+	if _, err := WriteFile(untouched, "keep"); err != nil {
+		t.Fatalf("seed untouched file: %v", err)
+	}
+
+	link := filepath.Join(dir, "current.jar")
+	if _, err := CreateSymlink(first, link); err != nil {
+		t.Fatalf("first CreateSymlink failed: %v", err)
+	}
+	if _, err := CreateSymlink(second, link); err != nil {
+		t.Fatalf("replacing CreateSymlink failed: %v", err)
+	}
+
+	got, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("readlink: %v", err)
+	}
+	if got != second {
+		t.Errorf("link points at %q, want %q", got, second)
+	}
+
+	data, err := os.ReadFile(untouched)
+	if err != nil {
+		t.Fatalf("read untouched file: %v", err)
+	}
+	if string(data) != "keep" {
+		t.Errorf("untouched file = %q, want %q", data, "keep")
+	}
+}
+
+func TestCreateSymlinkAllowsDanglingTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs privileges on Windows")
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "not-installed-yet.jar")
+	link := filepath.Join(dir, "app.jar")
+
+	if _, err := CreateSymlink(target, link); err != nil {
+		t.Fatalf("CreateSymlink with a missing target failed: %v", err)
+	}
+
+	got, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("readlink: %v", err)
+	}
+	if got != target {
+		t.Errorf("link points at %q, want %q", got, target)
+	}
+}
+
+func TestCreateSymlinkRefusesRegularFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs privileges on Windows")
+	}
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.jar")
+	if _, err := WriteFile(target, "new"); err != nil {
+		t.Fatalf("seed target: %v", err)
+	}
+	squatter := filepath.Join(dir, "app.jar")
+	if _, err := WriteFile(squatter, "precious"); err != nil {
+		t.Fatalf("seed regular file: %v", err)
+	}
+
+	_, err := CreateSymlink(target, squatter)
+	if err == nil {
+		t.Fatal("expected a regular file at the link path to be refused")
+	}
+	if !strings.Contains(err.Error(), "not a symlink") {
+		t.Errorf("error = %v, want one saying the path is not a symlink", err)
+	}
+
+	data, readErr := os.ReadFile(squatter)
+	if readErr != nil {
+		t.Fatalf("read squatter: %v", readErr)
+	}
+	if string(data) != "precious" {
+		t.Errorf("regular file content = %q, want %q", data, "precious")
 	}
 }
