@@ -23,8 +23,11 @@ func readTempDirRecord(t *testing.T, path string) string {
 // run ends, so a script no longer needs mktemp plus a trap for it.
 func TestCreateTempDirRemovedAfterTask(t *testing.T) {
 	records := t.TempDir()
-	dirRecord := filepath.Join(records, "temp-dir.txt")
-	stateRecord := filepath.Join(records, "state.txt")
+	// drun string literals treat backslashes as escapes, so a Windows temp path
+	// must reach the script with '/' separators. Both the file API and the shell
+	// accept them.
+	dirRecord := filepath.ToSlash(filepath.Join(records, "temp-dir.txt"))
+	stateRecord := filepath.ToSlash(filepath.Join(records, "state.txt"))
 
 	source := fmt.Sprintf(`version: 2.0
 
@@ -58,8 +61,9 @@ task "scratch":
 // directory it registered, and a teardown hook may read it first.
 func TestCreateTempDirRemovedAfterFailingTask(t *testing.T) {
 	records := t.TempDir()
-	dirRecord := filepath.Join(records, "temp-dir.txt")
-	teardownRecord := filepath.Join(records, "teardown.txt")
+	// See TestCreateTempDirRemovedAfterTask: the script needs '/' separators.
+	dirRecord := filepath.ToSlash(filepath.Join(records, "temp-dir.txt"))
+	teardownRecord := filepath.ToSlash(filepath.Join(records, "teardown.txt"))
 
 	source := fmt.Sprintf(`version: 2.0
 
