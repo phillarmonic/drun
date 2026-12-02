@@ -8,12 +8,13 @@ import (
 )
 
 type annotationEntry struct {
-	Name        string
-	Syntax      string
-	Summary     string
-	Description string
-	InsertText  string
-	Examples    []string
+	Name            string
+	Syntax          string
+	Summary         string
+	Description     string
+	InsertText      string
+	PlainInsertText string
+	Examples        []string
 }
 
 var annotationEntries = []annotationEntry{
@@ -25,7 +26,8 @@ var annotationEntries = []annotationEntry{
 			"Restricts the following task, template task, or snippet to one or more platforms. Supported values: `%s`. The legacy value `darwin` is accepted and normalized to `mac`. Platform-tagged tasks may share a name; Drun selects the matching variant and then an unannotated fallback.",
 			strings.Join(platform.CanonicalNames(), "`, `"),
 		),
-		InsertText: `@platform("${1|linux,mac,windows|}")`,
+		InsertText:      `@platform("${1|linux,mac,windows|}")`,
+		PlainInsertText: `@platform("linux")`,
 		Examples: []string{
 			"@platform(\"linux\", \"mac\")\ntask \"shell\":\n  run \"bash\" attached",
 			"@platform(\"windows\")\ntask \"shell\":\n  run \"pwsh.exe\" attached",
@@ -33,20 +35,26 @@ var annotationEntries = []annotationEntry{
 	},
 }
 
-func annotationCompletionItems(replacementRange *lspRange) []completionItem {
+func annotationCompletionItems(replacementRange *lspRange, snippets bool) []completionItem {
 	items := make([]completionItem, 0, len(annotationEntries))
 	for _, entry := range annotationEntries {
 		hoverEntry := entry.hoverEntry()
+		insertText := entry.InsertText
+		insertTextFormat := completionTextFormatSnippet
+		if !snippets {
+			insertText = entry.PlainInsertText
+			insertTextFormat = completionTextFormatPlain
+		}
 		item := completionItem{
 			Label:            "@" + entry.Name,
 			Kind:             completionItemKindKeyword,
 			Detail:           entry.Summary,
 			Documentation:    &markupContent{Kind: "markdown", Value: hoverMarkdown(hoverEntry)},
-			InsertText:       entry.InsertText,
-			InsertTextFormat: completionTextFormatSnippet,
+			InsertText:       insertText,
+			InsertTextFormat: insertTextFormat,
 		}
 		if replacementRange != nil {
-			item.TextEdit = &textEdit{Range: *replacementRange, NewText: entry.InsertText}
+			item.TextEdit = &textEdit{Range: *replacementRange, NewText: insertText}
 		}
 		items = append(items, item)
 	}

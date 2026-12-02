@@ -55,7 +55,7 @@ var hoverEntries = []hoverEntry{
 	{"task", `task "name" means "description":`, "Task declaration", "Defines a named automation command. The optional `means` text is shown in task listings."},
 	{"given", `given $name as <type> defaults to <value>`, "Optional task parameter", "Declares an optional typed parameter, usually with a default value."},
 	{"requires", `requires $name as <type>`, "Required task parameter", "Declares a typed parameter that callers must provide."},
-	{"run", `run "command"`, "Run a shell command", "Executes a command through the configured platform shell. Add `attached` for interactive terminal use."},
+	{"run", `run "command"`, "Run a shell command", "Executes a command through the configured platform shell. Add `attached` for interactive terminal use, or `with sudo` to escalate that one command."},
 	{"exec", `exec "program"`, "Execute a program", "Executes a command directly rather than through shell command parsing."},
 	{"capture", `capture "command" as $value`, "Capture command output", "Runs a command and assigns its standard output to a variable."},
 	{"shell", `shell "command"`, "Run through the configured shell", "Executes a command with the shell configured for the current platform."},

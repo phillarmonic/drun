@@ -366,6 +366,11 @@ func (l *Lexer) readString() string {
 		}
 	}
 
+	// A string literal ends at its closing quote, which is never at the start of
+	// a line. Clear the flag that cursor movement set while scanning a newline
+	// inside the literal so the token after it is not read as indentation.
+	l.atLineStart = false
+
 	// Return the unescaped string
 	return result.String()
 }

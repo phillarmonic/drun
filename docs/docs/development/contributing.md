@@ -211,6 +211,28 @@ go test -cover ./...
 ./scripts/test.sh
 ```
 
+### Language Server Protocol Tests
+
+The language server (`xdrun cmd:lsp`) is tested with [lspdev](https://phillarmonic.github.io/lspdev/). The declarative suites live in `testdata/lspdev/suites/`, and the same tool checks the wire protocol against the LSP specification.
+
+```bash
+go install github.com/phillarmonic/lspdev/cmd/lspdev@latest
+xdrun lsp
+```
+
+Released binaries are also available on the [lspdev releases page](https://github.com/phillarmonic/lspdev/releases).
+
+The `lsp` task builds `bin/xdrun`, runs the scenario suites, then runs `lspdev check` over the example specs with every client profile and both LSP versions. `go test ./internal/lsp` runs the same work and skips it when `lspdev` is not on `PATH`, so a checkout without the tool still tests the server normally.
+
+The `lspdev.toml` profile is also usable for one-off commands:
+
+```bash
+lspdev inspect --profile xdrun
+lspdev diagnostics examples/01-hello-world.drun --profile xdrun
+```
+
+`xdrun ci` now runs the `lsp` task after the unit tests, so a local CI pass includes the LSP suites and conformance check. The GitHub workflows install the tool with [`phillarmonic/setup-lspdev@v1`](https://github.com/phillarmonic/setup-lspdev) from the `LSPDEV_VERSION` pin in each workflow's `env` block, so `go test ./internal/lsp` runs the suites on every push and in the release gate instead of skipping. Bump that pin when a new lspdev release should gate the build; a checkout without the tool still tests the server normally.
+
 ---
 
 ## Code Style

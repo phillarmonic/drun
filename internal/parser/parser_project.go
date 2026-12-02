@@ -891,7 +891,7 @@ func (p *Parser) parseLifecycleHook() *ast.LifecycleHook {
 							hook.Body = append(hook.Body, git)
 						}
 					default:
-						p.addError("ambiguous 'create' statement - specify 'branch', 'tag', 'file', 'dir', 'directory', or 'folder'")
+						p.addError("ambiguous 'create' statement - specify 'branch', 'tag', 'file', 'dir', 'directory', 'folder', or 'symlink'")
 					}
 				} else {
 					git := p.parseGitStatement()

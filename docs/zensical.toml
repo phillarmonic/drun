@@ -46,6 +46,7 @@ nav = [
   ] },
   { "Guides" = [
     { "GitHub Actions" = "guides/github-actions.md" },
+    { "Eliminating wrapper scripts" = "guides/eliminating-wrapper-scripts.md" },
     { "Microservices orchestration" = "guides/orchestration.md" },
     { "Stateless mode and partial names" = "guides/stateless-and-partial-names.md" },
   ] },

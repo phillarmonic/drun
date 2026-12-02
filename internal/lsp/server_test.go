@@ -93,6 +93,7 @@ func TestServerCompletionIncludesKeywordsAndTasks(t *testing.T) {
 	assertCompletionLabel(t, items, "task")
 	assertCompletionLabel(t, items, "deploy")
 	assertCompletionLabel(t, items, "attached")
+	assertCompletionLabel(t, items, "with sudo")
 	assertCompletionLabel(t, items, "requires tools")
 	assertCompletionLabel(t, items, "from tasks")
 	assertCompletionLabel(t, items, "branch")
@@ -150,6 +151,25 @@ func TestServerAdvertisesAndReturnsHover(t *testing.T) {
 	}
 	if got.Range.Start.Character != 2 || got.Range.End.Character != 5 {
 		t.Fatalf("unexpected hover range: %#v", got.Range)
+	}
+}
+
+func TestServerHoverWithoutResultWritesNullResult(t *testing.T) {
+	source := "version: 2.0\n\ntask \"deploy\":\n  info \"ok\"\n"
+	input := joinFrames(
+		frame(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`),
+		frame(fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///workspace/spec.drun","languageId":"drun","version":1,"text":%q}}}`, source)),
+		frame(`{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///workspace/spec.drun"},"position":{"line":1,"character":0}}}`),
+		frame(`{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}`),
+		frame(`{"jsonrpc":"2.0","method":"exit","params":{}}`),
+	)
+
+	var output bytes.Buffer
+	if err := NewServer(bytes.NewReader(input), &output).Run(); err != nil {
+		t.Fatalf("server run failed: %v", err)
+	}
+	if !bytes.Contains(output.Bytes(), []byte(`"result":null,"jsonrpc":"2.0","id":2`)) {
+		t.Fatalf("hover with no result must answer with an explicit null result, got:\n%s", output.String())
 	}
 }
 
@@ -540,11 +560,11 @@ func assertCompletionLabel(t *testing.T, items []completionItem, label string) {
 	t.Fatalf("expected completion label %q in %#v", label, items)
 }
 
-// TestWireShapeMatchesV1Encoding pins the exact bytes of a response frame. The
-// encoding/json/v2 migration changed the JSON library behind these messages, so
-// this guards the protocol-visible shape: a nil `result` is still omitted
-// entirely and the request id round-trips unchanged.
-func TestWireShapeMatchesV1Encoding(t *testing.T) {
+// TestWireShapeAlwaysCarriesResult pins the exact bytes of a success frame. A
+// JSON-RPC success response must carry a result member even when the request
+// has no result, so a shutdown answers with `"result":null` rather than an
+// empty response. The request id round-trips unchanged.
+func TestWireShapeAlwaysCarriesResult(t *testing.T) {
 	input := joinFrames(
 		frame(`{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}`),
 		frame(`{"jsonrpc":"2.0","method":"exit","params":{}}`),
@@ -553,7 +573,7 @@ func TestWireShapeMatchesV1Encoding(t *testing.T) {
 	if err := NewServer(bytes.NewReader(input), &output).Run(); err != nil {
 		t.Fatal(err)
 	}
-	want := string(frame(`{"jsonrpc":"2.0","id":3}`))
+	want := string(frame(`{"result":null,"jsonrpc":"2.0","id":3}`))
 	if output.String() != want {
 		t.Fatalf("shutdown frame = %q, want %q", output.String(), want)
 	}

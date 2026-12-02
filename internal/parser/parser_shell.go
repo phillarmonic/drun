@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/phillarmonic/drun/v2/internal/ast"
 	"github.com/phillarmonic/drun/v2/internal/lexer"
@@ -34,6 +35,27 @@ func (p *Parser) parseShellStatement() *ast.ShellStatement {
 		stmt.ServiceNameIsLiteral = isLiteral
 	}
 
+	// A multiline header carries its modifiers before the colon:
+	// run with sudo timeout "5m":
+	for {
+		handled := false
+		switch p.peekToken.Type {
+		case lexer.WITH:
+			if !p.parseSudoModifier(stmt) {
+				return nil
+			}
+			handled = true
+		case lexer.TIMEOUT:
+			if !p.parseOptionalTimeoutClause(stmt) {
+				return nil
+			}
+			handled = true
+		}
+		if !handled {
+			break
+		}
+	}
+
 	// Check if this is multiline syntax (action followed by colon or capture with "as")
 	if p.peekToken.Type == lexer.COLON {
 		return p.parseMultilineShellStatement(stmt)
@@ -60,13 +82,34 @@ func (p *Parser) parseShellStatement() *ast.ShellStatement {
 	p.nextToken() // consume STRING
 
 	stmt.Command = p.curToken.Literal
-	if p.peekToken.Type == lexer.IDENT && p.peekToken.Literal == "attached" {
-		if stmt.Action != "run" {
-			p.addError("attached modifier is only supported for run statements")
-			return nil
+
+	// Modifiers follow the command in any order: attached, with sudo,
+	// timeout "5m".
+	for {
+		handled := false
+		switch {
+		case p.peekToken.Type == lexer.IDENT && p.peekToken.Literal == "attached":
+			if stmt.Action != "run" {
+				p.addError("attached modifier is only supported for run statements")
+				return nil
+			}
+			p.nextToken() // consume attached
+			stmt.Attached = true
+			handled = true
+		case p.peekToken.Type == lexer.WITH:
+			if !p.parseSudoModifier(stmt) {
+				return nil
+			}
+			handled = true
+		case p.peekToken.Type == lexer.TIMEOUT:
+			if !p.parseOptionalTimeoutClause(stmt) {
+				return nil
+			}
+			handled = true
 		}
-		p.nextToken() // consume attached
-		stmt.Attached = true
+		if !handled {
+			break
+		}
 	}
 
 	// Set streaming behavior based on action type
@@ -156,8 +199,67 @@ func (p *Parser) parseCaptureStatement(stmt *ast.ShellStatement) *ast.ShellState
 		stmt.CaptureVar = p.getVariableName()
 	}
 
+	if p.peekToken.Type == lexer.TIMEOUT && !p.parseOptionalTimeoutClause(stmt) {
+		return nil
+	}
+
 	stmt.StreamOutput = false
 	return stmt
+}
+
+// parseSudoModifier parses a `with sudo` clause, which escalates this single
+// command instead of the whole task. It reports false after recording a parser
+// error, and is only valid on run statements.
+func (p *Parser) parseSudoModifier(stmt *ast.ShellStatement) bool {
+	if stmt.Action != "run" {
+		p.addError("with sudo is only supported for run statements")
+		return false
+	}
+
+	p.nextToken() // consume WITH
+	if p.peekToken.Type != lexer.IDENT || p.peekToken.Literal != "sudo" {
+		p.addErrorWithHelpAtPeek(
+			"expected 'sudo' after 'with'",
+			"Example: run \"make install\" with sudo",
+		)
+		return false
+	}
+	p.nextToken() // consume sudo
+
+	stmt.Sudo = true
+	return true
+}
+
+// parseOptionalTimeoutClause parses an optional timeout "<duration>" clause
+// that bounds how long the command may run. It reports false after recording a
+// parser error, and leaves the statement untouched when no clause is present.
+func (p *Parser) parseOptionalTimeoutClause(stmt *ast.ShellStatement) bool {
+	p.nextToken() // consume timeout
+
+	if p.peekToken.Type != lexer.STRING {
+		p.addErrorWithHelpAtPeek(
+			"expected a quoted duration after 'timeout'",
+			"Example: run \"make build\" timeout \"5m\"",
+		)
+		return false
+	}
+	p.nextToken() // consume STRING
+
+	timeout, err := time.ParseDuration(p.curToken.Literal)
+	if err != nil {
+		p.addErrorWithHelpAtPeek(
+			fmt.Sprintf("invalid timeout %q: expected a Go duration such as \"30s\", \"500ms\" or \"5m\"", p.curToken.Literal),
+			"timeout takes a quoted duration literal, not an expression",
+		)
+		return false
+	}
+	if timeout <= 0 {
+		p.addError(fmt.Sprintf("timeout %q must be greater than zero", p.curToken.Literal))
+		return false
+	}
+
+	stmt.Timeout = timeout
+	return true
 }
 
 // readCommandTokens reads tokens and groups them into individual commands

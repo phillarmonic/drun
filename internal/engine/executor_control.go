@@ -108,6 +108,13 @@ func (e *Engine) executeConditional(stmt *statement.Conditional, ctx *ExecutionC
 		}
 	}
 
+	// Reject operators the evaluator does not implement before any branch runs,
+	// so a condition such as `if $path contains "x"` fails instead of silently
+	// evaluating true through non-empty-string truthiness.
+	if err := validateConditionSyntax(stmt.Condition); err != nil {
+		return fmt.Errorf("in %s condition: %w", stmt.ConditionType, err)
+	}
+
 	// File comparisons are exact byte comparisons and may return actionable I/O
 	// errors. Version-aware conditions use numeric MAJOR.MINOR.PATCH ordering.
 	// Port conditions run a native TCP probe. Docker conditions query the
@@ -238,12 +245,15 @@ func (e *Engine) executeParallelLoop(stmt *statement.Loop, items []string, ctx *
 		loopCtx := &ExecutionContext{
 			Parameters: make(map[string]*types.Value, len(ctx.Parameters)+len(variables)), // Pre-allocate for parent + new variables
 			Variables:  make(map[string]string, len(ctx.Variables)+len(variables)),        // Pre-allocate for parent + new variables
+			Lists:      make(map[string][]string, len(ctx.Lists)),                         // captured lists stay iterable in the body
+			TempDirs:   ctx.TempDirs,                                                      // temp dirs made in the body belong to the run
 			Project:    ctx.Project,                                                       // inherit project context
 		}
 
-		// Copy existing parameters and variables
+		// Copy existing parameters, variables, and captured lists
 		maps.Copy(loopCtx.Parameters, ctx.Parameters)
 		maps.Copy(loopCtx.Variables, ctx.Variables)
+		maps.Copy(loopCtx.Lists, ctx.Lists)
 
 		// Add the variables from the parallel executor
 		for k, v := range variables {
@@ -470,13 +480,42 @@ func splitIterableString(s string) []string {
 	return strings.Fields(s)
 }
 
+// lookupListVariable finds a captured list for a loop iterable. Capture stores
+// the list under the same name as the variable, so the bare name and the $
+// shorthand both resolve, and the current namespace is tried as well.
+func lookupListVariable(ctx *ExecutionContext, name string) ([]string, bool) {
+	if len(ctx.Lists) == 0 {
+		return nil, false
+	}
+
+	bare := strings.TrimPrefix(name, "$")
+	candidates := []string{name, bare}
+	if ctx.CurrentNamespace != "" {
+		candidates = append(candidates, ctx.CurrentNamespace+"."+bare)
+	}
+
+	for _, key := range candidates {
+		if items, ok := ctx.Lists[key]; ok {
+			return items, true
+		}
+	}
+	return nil, false
+}
+
 // executeEachLoop executes traditional each loops
 func (e *Engine) executeEachLoop(stmt *statement.Loop, ctx *ExecutionContext) error {
 	// Resolve the iterable (could be a parameter, variable, array literal, etc.)
 	var items []string
 
+	// A captured list holds one element per line, so it iterates element by
+	// element with the spaces inside an element left alone. Every other
+	// iterable keeps the array-literal and string-splitting rules below.
+	listItems, isList := lookupListVariable(ctx, stmt.Iterable)
+
 	// Check if it's an array literal (starts with '[')
 	switch {
+	case isList:
+		items = listItems
 	case strings.HasPrefix(stmt.Iterable, "[") && strings.HasSuffix(stmt.Iterable, "]"):
 		// Parse array literal
 		items = e.parseArrayLiteralString(stmt.Iterable)
@@ -651,12 +690,15 @@ func (e *Engine) createLoopContext(ctx *ExecutionContext, variable, value string
 	loopCtx := &ExecutionContext{
 		Parameters: make(map[string]*types.Value, len(ctx.Parameters)+1), // Pre-allocate for parent + loop variable
 		Variables:  make(map[string]string, len(ctx.Variables)+1),        // Pre-allocate for parent + loop variable
+		Lists:      make(map[string][]string, len(ctx.Lists)),            // captured lists stay iterable in the body
+		TempDirs:   ctx.TempDirs,                                         // temp dirs made in the body belong to the run
 		Project:    ctx.Project,                                          // inherit project context
 	}
 
-	// Copy existing parameters and variables
+	// Copy existing parameters, variables, and captured lists
 	maps.Copy(loopCtx.Parameters, ctx.Parameters)
 	maps.Copy(loopCtx.Variables, ctx.Variables)
+	maps.Copy(loopCtx.Lists, ctx.Lists)
 
 	// Set the loop variable as a string type
 	itemValue, _ := types.NewValue(types.StringType, value)

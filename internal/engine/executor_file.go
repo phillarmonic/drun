@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/phillarmonic/drun/v2/internal/domain/statement"
@@ -14,6 +15,12 @@ import (
 
 // executeFile executes a file operation statement
 func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) error {
+	// `create temp dir` makes a unique directory instead of naming a path in
+	// the script, so it bypasses the generic file operation below.
+	if fileStmt.Action == "temp_dir" {
+		return e.executeCreateTempDir(fileStmt, ctx)
+	}
+
 	// Interpolate variables in paths and content
 	target := expandFilesystemPath(e.interpolateVariables(fileStmt.Target, ctx))
 	source := expandFilesystemPath(e.interpolateVariables(fileStmt.Source, ctx))
@@ -32,6 +39,7 @@ func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) er
 		Target:       target,
 		Source:       source,
 		Content:      content,
+		Mode:         fileStmt.Mode,
 		IsDir:        fileStmt.IsDir,
 		Replacements: replacements,
 	}
@@ -49,9 +57,15 @@ func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) er
 			}
 		}
 		if fileStmt.CaptureVar != "" {
-			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would capture file content in variable '%s'\n", fileStmt.CaptureVar)
+			label := "file content"
+			placeholder := "[DRY RUN] file content"
+			if fileStmt.Action == "readlink" {
+				label = "link target"
+				placeholder = "[DRY RUN] link target"
+			}
+			_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would capture %s in variable '%s'\n", label, fileStmt.CaptureVar)
 			// Set a placeholder value for the captured variable in dry-run mode
-			ctx.Variables[fileStmt.CaptureVar] = "[DRY RUN] file content"
+			ctx.Variables[fileStmt.CaptureVar] = placeholder
 		}
 		return nil
 	}
@@ -110,6 +124,8 @@ func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) er
 		}
 	case "read":
 		_, _ = fmt.Fprintf(e.output, "📖 Reading file: %s\n", target)
+	case "readlink":
+		_, _ = fmt.Fprintf(e.output, "🔗  Reading link: %s\n", target)
 	case "write":
 		_, _ = fmt.Fprintf(e.output, "✏️  Writing to file: %s\n", target)
 	case "append":
@@ -118,6 +134,8 @@ func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) er
 		_, _ = fmt.Fprintf(e.output, "💾 Backing up: %s → %s\n", source, target)
 	case "replace":
 		_, _ = fmt.Fprintf(e.output, "🔁  Replacing content in: %s\n", target)
+	case "symlink":
+		_, _ = fmt.Fprintf(e.output, "🔗  Linking: %s → %s\n", target, source)
 	}
 
 	// Execute the file operation
@@ -127,11 +145,18 @@ func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) er
 		return err
 	}
 
-	// Handle capture for read operations
-	if fileStmt.CaptureVar != "" && fileStmt.Action == "read" {
-		ctx.Variables[fileStmt.CaptureVar] = result.Content
-		_, _ = fmt.Fprintf(e.output, "📦  Captured file content in variable '%s' (%d bytes)\n",
-			fileStmt.CaptureVar, len(result.Content))
+	// Handle capture for actions that read a value out of the filesystem
+	if fileStmt.CaptureVar != "" {
+		switch fileStmt.Action {
+		case "read":
+			ctx.Variables[fileStmt.CaptureVar] = result.Content
+			_, _ = fmt.Fprintf(e.output, "📦  Captured file content in variable '%s' (%d bytes)\n",
+				fileStmt.CaptureVar, len(result.Content))
+		case "readlink":
+			ctx.Variables[fileStmt.CaptureVar] = result.Content
+			_, _ = fmt.Fprintf(e.output, "📦  Captured link target in variable '%s'\n",
+				fileStmt.CaptureVar)
+		}
 	}
 
 	// Show success message
@@ -148,4 +173,39 @@ func (e *Engine) executeFile(fileStmt *statement.File, ctx *ExecutionContext) er
 	}
 
 	return nil
+}
+
+// executeCreateTempDir creates a unique directory under the operating
+// system's temp directory, captures its path, and registers it so the run
+// removes it on teardown. A script does not have to clean up after itself.
+func (e *Engine) executeCreateTempDir(fileStmt *statement.File, ctx *ExecutionContext) error {
+	if e.dryRun {
+		const placeholder = "[DRY RUN] temp directory"
+		ctx.Variables[fileStmt.CaptureVar] = placeholder
+		_, _ = fmt.Fprintf(e.output, "[DRY RUN] Would create a temp directory in variable '%s'\n", fileStmt.CaptureVar)
+		return nil
+	}
+
+	dir, err := os.MkdirTemp("", "drun-")
+	if err != nil {
+		_, _ = fmt.Fprintf(e.output, "❌  Failed to create temp directory: %v\n", err)
+		return err
+	}
+
+	ctx.registerTempDir(dir)
+	ctx.Variables[fileStmt.CaptureVar] = dir
+	_, _ = fmt.Fprintf(e.output, "📁 Created temp directory: %s\n", dir)
+	_, _ = fmt.Fprintf(e.output, "📦  Captured temp directory in variable '%s'\n", fileStmt.CaptureVar)
+
+	return nil
+}
+
+// removeTempDirs deletes every directory `create temp dir` made during the
+// run. A removal failure is reported without replacing the run's own result.
+func (e *Engine) removeTempDirs(ctx *ExecutionContext) {
+	for _, dir := range ctx.drainTempDirs() {
+		if err := os.RemoveAll(dir); err != nil {
+			_, _ = fmt.Fprintf(e.output, "⚠️  failed to remove temp directory %s: %v\n", dir, err)
+		}
+	}
 }

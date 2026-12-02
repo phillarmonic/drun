@@ -541,10 +541,10 @@ task "install" means "Build into a directory":
   run "go build -o {$path normalized for shell} ./cmd/mytool"
 ```
 
-Combine it with the `{shell}` and `{os}` built-ins to branch on the environment:
+Combine it with the `{shell}`, `{os}`, and `{arch}` built-ins to branch on the environment:
 
 ```drun
-info "Running on {os} using the {shell} shell"
+info "Running on {os}/{arch} using the {shell} shell"
 ```
 
 ---

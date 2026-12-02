@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/phillarmonic/drun/v2/internal/domain/statement"
 )
 
 // Regression: executeCaptureStatement stored varStmt.Value verbatim without
@@ -65,6 +68,96 @@ task "test":
 
 	assertOutputContains(t, output, "Captured greeting: World", "Greeting: World")
 	assertOutputNotContains(t, output, "Captured greeting: {$who}")
+}
+
+// TestCaptureListSplitsLinesAndKeepsSpaces proves that a list capture stores
+// one list element per output line, spaces included, while a plain capture
+// keeps the single trimmed string it has always stored.
+func TestCaptureListSplitsLinesAndKeepsSpaces(t *testing.T) {
+	const command = "printf 'a b\\nc d\\n'"
+
+	tests := []struct {
+		name        string
+		captureList bool
+	}{
+		{name: "list capture stores one element per line", captureList: true},
+		{name: "string capture keeps one string", captureList: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			engine := NewEngine(&output)
+			ctx := &ExecutionContext{Variables: map[string]string{}}
+
+			stmt := &statement.Variable{
+				Operation:   "capture_shell",
+				Name:        "$lines",
+				Value:       command,
+				CaptureList: tt.captureList,
+			}
+
+			if err := engine.executeVariable(stmt, ctx); err != nil {
+				t.Fatalf("executeVariable: %v", err)
+			}
+
+			if got := ctx.Variables["$lines"]; got != "a b\nc d" {
+				t.Errorf("captured text = %q, want %q", got, "a b\nc d")
+			}
+
+			lines, hasList := ctx.Lists["$lines"]
+			if !tt.captureList {
+				if hasList {
+					t.Errorf("plain capture stored a list: %#v", lines)
+				}
+				return
+			}
+
+			if !hasList {
+				t.Fatal("list capture did not store a list")
+			}
+			want := []string{"a b", "c d"}
+			if len(lines) != len(want) {
+				t.Fatalf("list capture stored %d elements (%#v), want %d", len(lines), lines, len(want))
+			}
+			for i := range want {
+				if lines[i] != want[i] {
+					t.Errorf("element %d = %q, want %q", i, lines[i], want[i])
+				}
+			}
+		})
+	}
+}
+
+// TestSplitCapturedLinesTrimsOnlyLineTerminators pins the splitting rules: a
+// trailing newline ends the last line, CRLF loses only the carriage return, and
+// spaces inside a line survive untouched.
+func TestSplitCapturedLinesTrimsOnlyLineTerminators(t *testing.T) {
+	tests := []struct {
+		name   string
+		stdout string
+		want   []string
+	}{
+		{name: "empty output", stdout: "", want: nil},
+		{name: "single line", stdout: "only\n", want: []string{"only"}},
+		{name: "padded spaces survive", stdout: "  a b  \n c d\n", want: []string{"  a b  ", " c d"}},
+		{name: "crlf loses the carriage return", stdout: "a b\r\nc d\r\n", want: []string{"a b", "c d"}},
+		{name: "blank line in the middle is an element", stdout: "a\n\nb\n", want: []string{"a", "", "b"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := splitCapturedLines(tt.stdout)
+			if len(got) != len(tt.want) {
+				t.Fatalf("splitCapturedLines(%q) = %#v, want %#v", tt.stdout, got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("element %d = %q, want %q", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
 }
 
 // extractCaptureValue returns the text after prefix on the line that contains

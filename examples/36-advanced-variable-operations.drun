@@ -105,7 +105,7 @@ task "real_world_example" means "Real-world deployment scenario":
 		info "    📄 {$file} -> {$file without suffix '.yaml'} configuration"
 
 	# Simulate environment-specific processing
-	if $environment == "production":
+	if $environment is "production":
 		set $replicas to "3"
 		set $resources to "high"
 	else:

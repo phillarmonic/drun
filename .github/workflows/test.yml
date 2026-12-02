@@ -30,6 +30,7 @@ concurrency:
 env:
   GOLANGCI_LINT_VERSION: v2.15.0
   GOVULNCHECK_VERSION: v1.9.0
+  LSPDEV_VERSION: v0.1.0
 
 jobs:
   # Check dependencies before spending compute on linting, tests, or builds.
@@ -112,6 +113,13 @@ jobs:
 
     - name: Download dependencies
       run: go mod download
+
+    # The lspdev release binary is public, so the LSP suites and conformance
+    # check run here instead of skipping. The pin is shared with release.yml.
+    - name: Setup lspdev
+      uses: phillarmonic/setup-lspdev@v1
+      with:
+        version: ${{ env.LSPDEV_VERSION }}
 
     - name: Run tests (Unix)
       if: runner.os != 'Windows'

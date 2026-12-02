@@ -435,6 +435,8 @@ const (
 	PERMISSIONS // permissions
 	EXTRACT     // extract
 	ARCHIVE     // archive
+	SYMLINK     // symlink
+	READLINK    // readlink
 
 	// Error handling
 	TRY     // try
@@ -1236,6 +1238,10 @@ func (t TokenType) String() string {
 		return "EXTRACT"
 	case ARCHIVE:
 		return "ARCHIVE"
+	case SYMLINK:
+		return "SYMLINK"
+	case READLINK:
+		return "READLINK"
 	case TRY:
 		return "TRY"
 	case CATCH:
@@ -1662,6 +1668,7 @@ var keywords = map[string]TokenType{
 	"move":          MOVE,
 	"delete":        DELETE,
 	"read":          READ,
+	"readlink":      READLINK,
 	"write":         WRITE,
 	"append":        APPEND,
 	"dir":           DIR,
@@ -1673,6 +1680,7 @@ var keywords = map[string]TokenType{
 	"permissions":   PERMISSIONS,
 	"extract":       EXTRACT,
 	"archive":       ARCHIVE,
+	"symlink":       SYMLINK,
 	"try":           TRY,
 	"catch":         CATCH,
 	"finally":       FINALLY,

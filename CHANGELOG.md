@@ -8,13 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `{arch}` built-in returns the CPU architecture the `xdrun` binary was built for (`runtime.GOARCH`, e.g. `amd64`, `arm64`, `386`), so a spec can pick a host-appropriate artifact beside `{os}`.
+- The language server is covered by lspdev scenario suites in `testdata/lspdev/suites/` and an LSP conformance check, run with the `lsp` task, the local `ci` pipeline, or `go test ./internal/lsp` when `lspdev` is installed. An `lspdev.toml` profile serves one-off `hover`, `diagnostics`, and `inspect` commands against `xdrun cmd:lsp`.
+
 ### Changed
+
+- The `test` and release workflows install lspdev through `phillarmonic/setup-lspdev@v1`, pinned by a workflow-level `LSPDEV_VERSION` (`v0.1.0`), so the LSP suites and conformance check run on every push and in the release gate instead of skipping when the tool is absent. Both were published as public repositories, which retired the "publish lspdev before tagging" release prerequisite.
 
 ### Deprecated
 
 ### Removed
 
 ### Fixed
+
+- Conditions now reject comparison operators the evaluator does not implement, such as `contains`, `starts with`, `ends with`, `matches` (outside `file … matches file …`), `==`, `!=`, `<`, `>`, `<=`, and `>=`. These conditions used to fall through to non-empty-string truthiness and silently take the true branch; they now fail with an error that names the operator, so the task exits non-zero.
+- The content literal of `write` and `append` now accepts literal newlines, so a multi-line string writes its line breaks to the file instead of failing to parse. The lexer was treating a newline inside a string as a line start and then reporting an indentation error on the text after the closing quote.
+- The language server now returns an explicit `null` result for successful requests that have no result, and only offers snippet completion items to clients that declare `snippetSupport`. Both were LSP conformance violations found by `lspdev check`.
 
 ### Security
 

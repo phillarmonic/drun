@@ -51,23 +51,41 @@ task "default" means "Welcome to drun v2":
 
 task "test" means "Runs unit tests":
 	info "Running PHPUnit"
-	run "go test ./..."
+	run "go test ./..." timeout "5m"
+
+@platform("mac", "linux")
+task "lsp" means "Runs the LSP protocol suites and conformance checks (requires lspdev)":
+	info "Building xdrun for the language server"
+	run "go build -o bin/xdrun ./cmd/xdrun" timeout "5m"
+	info "Running LSP scenario suites"
+	run "lspdev test testdata/lspdev/suites/ -- bin/xdrun cmd:lsp" timeout "10m"
+	info "Checking LSP conformance"
+	run "lspdev check --fail-on warning --client all --spec all --workspace examples --max-files 2 -- bin/xdrun cmd:lsp" timeout "10m"
+
+@platform("windows")
+task "lsp" means "Runs the LSP protocol suites and conformance checks (requires lspdev)":
+	info "Building xdrun for the language server"
+	run "go build -o bin/xdrun.exe ./cmd/xdrun" timeout "5m"
+	info "Running LSP scenario suites"
+	run "lspdev test testdata/lspdev/suites/ -- bin/xdrun.exe cmd:lsp" timeout "10m"
+	info "Checking LSP conformance"
+	run "lspdev check --fail-on warning --client all --spec all --workspace examples --max-files 2 -- bin/xdrun.exe cmd:lsp" timeout "10m"
 
 task "lint" means "Runs the Golang CI Linter":
 	info "Running PHPCS"
-	run "golangci-lint run ./..."
+	run "golangci-lint run ./..." timeout "10m"
 
 task "sec" means "Security checks (high)":
 	info "Running gosec"
-	run "gosec -severity high -confidence medium ./..."
+	run "gosec -severity high -confidence medium ./..." timeout "10m"
 
 task "fuzz" means "Runs the fuzzers":
 	given $iterations defaults to 50
 	step "Executing semantic fuzz tests against example-based inputs\nIterations: {$iterations}"
-	run "./scripts/fuzz-examples.sh {$iterations}"
+	run "./scripts/fuzz-examples.sh {$iterations}" timeout "10m"
 
 task "vuln" means "Performs dependencies vulnerability checks":
-    run "govulncheck ./..."
+    run "govulncheck ./..." timeout "10m"
 
 task "install" means "Install xdrun with build info (give a path to send it somewhere custom)":
 	given $path defaults to empty
@@ -103,8 +121,10 @@ task "ci" mode "ci" means "Runs the whole CI pipeline":
 	call task lint
 	step "Unit tests"
 	call task test
+	step "LSP protocol suites and conformance"
+	call task lsp
 	step "Checking for regressions"
-	run "./scripts/test-regressions.sh"
+	run "./scripts/test-regressions.sh" timeout "10m"
 	step "Security checks"
 	call task sec
 	info "Semantic fuzzing"

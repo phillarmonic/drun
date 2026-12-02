@@ -102,16 +102,20 @@ func (e *Engine) executeTry(tryStmt *statement.Try, ctx *ExecutionContext) error
 	// handled && tryError != nil means the matching catch body raised its own
 	// error; the "Error in catch block" message above is the only report.
 
-	// Always execute finally block (domain statements)
+	// Always execute finally block (domain statements). Cleanup detaches the
+	// run's interrupt context so it still runs after Ctrl+C instead of failing
+	// the moment it starts a child process.
 	if len(tryStmt.FinallyBody) > 0 {
 		_, _ = fmt.Fprintf(e.output, "🔄  Executing finally block\n")
-		for _, stmt := range tryStmt.FinallyBody {
-			if err := e.executeStatement(stmt, ctx); err != nil {
-				finallyError = err
-				_, _ = fmt.Fprintf(e.output, "⚠️  Error in finally block: %v\n", err)
-				break
+		finallyError = ctx.withoutInterrupt(func() error {
+			for _, stmt := range tryStmt.FinallyBody {
+				if err := e.executeStatement(stmt, ctx); err != nil {
+					_, _ = fmt.Fprintf(e.output, "⚠️  Error in finally block: %v\n", err)
+					return err
+				}
 			}
-		}
+			return nil
+		})
 
 		if finallyError == nil {
 			_, _ = fmt.Fprintf(e.output, "✅  Finally block completed successfully\n")

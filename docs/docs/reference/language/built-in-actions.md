@@ -173,6 +173,66 @@ run:
   pwd              # Shows /tmp (working directory persists)
 ```
 
+#### Bounding a Command with `timeout`
+
+`run`, `exec`, and `shell` accept an optional `timeout` clause that bounds how
+long the command may run. The duration is a quoted Go duration (`"500ms"`,
+`"30s"`, `"5m"`), so a stuck build cannot hold the run forever:
+
+```drun
+run "npm run build" timeout "10m"
+exec "go test ./..." timeout "5m"
+shell "docker compose up -d" timeout "2s"
+
+# A multiline script declares the clause on its header line
+run timeout "30s":
+  npm install
+  npm run build
+```
+
+When the limit is reached the child process is killed and the task fails with
+`command timed out after 10m`, naming the limit that was declared. A command
+that finishes inside the limit is untouched: it reports its own exit code and
+its own output. Omitting the clause means no limit, which is the default.
+
+#### Escalating a Single Command with `sudo`
+
+`run` accepts a `with sudo` clause that runs exactly that one command as root.
+The clause is per command, never per task, so everything else the task writes
+stays owned by the invoking user:
+
+```drun
+run "apt-get install -y jq" with sudo
+run "make install" attached with sudo
+run "systemctl restart nginx" with sudo timeout "30s"
+```
+
+The modifier combines with `attached` and `timeout` in any order and is only
+valid on `run`.
+
+The escalation policy depends on whether the run holds a terminal:
+
+- **Attached** (`attached` present): drun runs plain `sudo`, which can prompt
+  for a password on the terminal the task already owns.
+- **Non-interactive** (no `attached`): drun runs `sudo -n`. Nothing could answer
+  a password prompt there, so sudo is told to fail rather than wait. Without
+  passwordless sudo the task stops immediately with a message naming both
+  remedies: add `attached` so sudo can prompt, or grant a `NOPASSWD` rule for
+  that command.
+
+A command that sudo runs reports its own exit code, so a failure inside the
+elevated command looks exactly like the same command run unprivileged.
+
+**Security note:** escalate the individual command that needs it, never the
+task. Building as root leaves root-owned files in a workspace the invoking user
+can no longer clean up, and it widens the blast radius of every command the task
+runs. In CI, grant a `NOPASSWD` rule for the specific command instead of making
+the pipeline interactive: a CI run has no terminal, so an unattended escalation
+without that rule fails by design.
+
+The [wrapper-script guide](../../guides/eliminating-wrapper-scripts.md#4-the-installer-script)
+works through an installer built this way and names which steps escalate.
+
 #### Service-Scoped Shell Commands
 
 When services are declared in the program, shell commands can target a service's working directory without manual `cd`
@@ -473,6 +533,15 @@ replace in "config/.env":
     "API_KEY=CHANGE_ME" with "API_KEY={$api_key}"
     "ENV=dev" with "ENV=production"
 
+# Write and append content; the literal may span several lines
+write "line one
+line two" to file "notes.txt"
+append "alpha
+beta" to file "notes.txt"
+
+# Choose the permission bits when 0600 is too tight
+write "shared config" to file "shared.conf" with mode "0644"
+
 # Directory operations
 create directory "new-folder"
 create folder "another-folder"
@@ -482,6 +551,17 @@ delete folder "another-old-folder"
 delete dir "short-form-old-folder"
 copy "src" to "backup/src"
 
+# Symlinks; an existing link is replaced, a real file is refused
+create symlink "releases/current/app.jar" at "bin/app.jar"
+
+# Read where a link points without following it
+readlink "bin/app.jar" as $linked_jar
+
+# A unique scratch directory, removed when the run ends
+create temp dir as $scratch
+run "tar -czf '{scratch}/package.tgz' dist"
+copy "{scratch}/package.tgz" to "release/package.tgz"
+
 # Parent directories are created recursively after path expansion
 create directory "~/Library/Application Support/example/cache"
 create file "$HOME/.config/example/settings.toml"
@@ -489,6 +569,30 @@ create file "$HOME/.config/example/settings.toml"
 
 The `replace` action accepts an indented list of `"old" with "new"` clauses, performing multiple replacements within the
 target file in a single operation.
+
+The content literal of `write` and `append` may span several lines, and each newline is written to the file unchanged.
+A backslash at the end of a line joins it to the next line instead of writing a newline.
+
+`write` and `append` accept an optional `with mode "<octal>"` clause. Without it Drun writes with `0600`, which keeps
+generated secrets private. With it the file gets exactly the bits named, including when the file already existed, so a
+desktop entry or a shared config can be `0644` and a script can be `0755`. The value is octal, so `644`, `0644`, and
+`0755` all parse; anything else is a parse error.
+
+`create symlink "<target>" at "<link>"` writes a symbolic link that points at the target path exactly as written, so a
+relative target stays relative to the link. An existing symlink at the link path is replaced, while a regular file or
+directory there is refused instead of being unlinked. The target does not have to exist, so an installer can create the
+link before or after it copies the file the link names.
+
+`readlink "<link>" as $target` captures the path exactly as it is stored in the link, without following it, so a link to
+a missing file still reports its target. `path "<link>" is a symlink` branches on the link itself rather than the
+thing it names; `is not a symlink` is the negation. Both use `Lstat`, so a dangling link counts as a link and a regular
+file at the same path does not.
+
+`create temp dir as $scratch` makes a unique directory under the operating system's temp directory and captures its
+path, so a task can build in a scratch area without `mktemp` plus a `trap` to remove it. Drun deletes the directory when
+the run ends, including after a failing task or an interrupt. An `on drun teardown` hook still sees the directory while
+it runs, which is the place to copy a leftover log or artifact out before it disappears. The nouns `dir`, `directory`,
+and `folder` all work after `temp`.
 
 File action source and target paths expand `~`, `~/path`, `$NAME/path`, and
 `${NAME}/path`. File and directory creation actions recursively create missing parent directories. Undefined environment
@@ -1447,6 +1551,9 @@ set $host to {hostname}
 # Get the operating system (windows, linux, darwin)
 set $platform to {os}
 
+# Get the CPU architecture the xdrun binary was built for (amd64, arm64, 386)
+set $arch to {arch}
+
 # Get the shell drun executes commands with (bash, zsh, pwsh, powershell, cmd)
 set $active_shell to {shell}
 
@@ -1551,6 +1658,7 @@ task "parameter defaults with pipes":
 | `{pwd}`                                     | Current working directory                                                         | `/home/user/project`     |
 | `{hostname}`                                | System hostname                                                                   | `dev-machine`            |
 | `{os}`                                      | Operating system drun is running on                                               | `windows`, `linux`, `darwin` |
+| `{arch}`                                    | CPU architecture the xdrun binary was built for                                    | `amd64`, `arm64`, `386`  |
 | `{shell}`                                   | Shell drun executes commands with                                                 | `bash`, `zsh`, `pwsh`, `powershell`, `cmd` |
 | `{env('VAR')}`                              | Environment variable                                                              | `production`             |
 | `{now.format('layout')}`                    | Formatted current time                                                            | `2025-09-22 14:30:00`    |

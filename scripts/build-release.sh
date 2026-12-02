@@ -41,8 +41,10 @@ for platform in "${PLATFORMS[@]}"; do
     
     echo "Building $BINARY_NAME..."
     
-    # Build binary
+    # Build binary. -trimpath keeps build-machine paths out of the binary;
+    # -s -w strip the symbol table and DWARF debug info.
     env GOOS="$GOOS" GOARCH="$GOARCH" CGO_ENABLED=0 go build \
+        -trimpath \
         -ldflags "-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE" \
         -o "dist/$BINARY_NAME" \
         ./cmd/xdrun
@@ -54,9 +56,11 @@ for platform in "${PLATFORMS[@]}"; do
     if command -v upx >/dev/null 2>&1; then
         echo "  🗜️  Compressing with UPX..."
         
-        if [ "$GOOS" = "windows" ] && [ "$GOARCH" = "arm64" ]; then
-            # Windows ARM64 - not supported by UPX yet
-            echo "  ℹ️  Skipping UPX compression for Windows ARM64 (not supported by UPX)"
+        if [ "$GOOS" = "windows" ]; then
+            # Windows binaries stay uncompressed for now: Microsoft Defender has
+            # been flagging UPX-packed executables.
+            # TODO: re-enable for windows/amd64 once Defender stops complaining.
+            echo "  ℹ️  Skipping UPX compression for Windows $GOARCH (uncompressed Windows releases)"
         elif [ "$GOOS" = "darwin" ]; then
             # macOS binaries - UPX may have issues, so allow failure
             if upx --best "dist/$BINARY_NAME" 2>/dev/null; then
@@ -65,7 +69,7 @@ for platform in "${PLATFORMS[@]}"; do
                 echo "  ⚠️  UPX compression failed for macOS binary (continuing without compression)"
             fi
         else
-            # Linux and Windows x64 binaries - UPX should work
+            # Linux binaries - UPX should work
             if upx --best "dist/$BINARY_NAME" 2>/dev/null; then
                 echo "  ✅ UPX compressed: $(ls -lh dist/$BINARY_NAME | awk '{print $5}')"
             else

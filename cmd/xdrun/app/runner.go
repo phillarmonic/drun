@@ -210,6 +210,13 @@ func ExecuteTask(
 	// Execute the task with parameters
 	err = eng.ExecuteWithParamsAndFile(program, target, params, actualConfigFile)
 	if err != nil {
+		// An interrupted run exits with the signal status (130 for SIGINT, 143
+		// for SIGTERM) so a caller such as a shell or CI step can tell Ctrl+C
+		// apart from a task failure.
+		if interruptErr, ok := stderrors.AsType[*engine.InterruptError](err); ok {
+			fmt.Fprintf(os.Stderr, "Error: execution failed: %v\n", err)
+			return &exitCodeError{code: interruptErr.ExitCode()}
+		}
 		// Check if it's a parameter validation error
 		if paramErr, ok := stderrors.AsType[*errors.ParameterValidationError](err); ok {
 			fmt.Fprintf(os.Stderr, "Error: %s\n", paramErr.Message)

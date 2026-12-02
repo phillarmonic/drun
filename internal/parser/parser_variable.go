@@ -222,9 +222,15 @@ func (p *Parser) parseCaptureVariableStatement(stmt *ast.VariableStatement) *ast
 
 		// Check if this is multiline syntax (as $var:) or single-line syntax ("command" as $var)
 		if p.peekToken.Type == lexer.AS {
-			// Multiline syntax: "capture from shell as $variable:"
+			// Multiline syntax: "capture from shell as $variable:" or
+			// "capture from shell as list $variable:"
 			if !p.expectPeek(lexer.AS) {
 				return nil
+			}
+
+			if p.peekToken.Type == lexer.LIST {
+				p.nextToken() // consume LIST
+				stmt.CaptureList = true
 			}
 
 			if !p.expectPeekVariableName() {
@@ -247,6 +253,13 @@ func (p *Parser) parseCaptureVariableStatement(stmt *ast.VariableStatement) *ast
 
 			if !p.expectPeek(lexer.AS) {
 				return nil
+			}
+
+			// Optional list modifier: "as list $variable" stores one list
+			// element per output line instead of one string.
+			if p.peekToken.Type == lexer.LIST {
+				p.nextToken() // consume LIST
+				stmt.CaptureList = true
 			}
 
 			if !p.expectPeekVariableName() {

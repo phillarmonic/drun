@@ -27,6 +27,7 @@ const (
 	completionItemKindText      = 1
 	completionItemKindFunction  = 3
 	completionItemKindKeyword   = 14
+	completionTextFormatPlain   = 1
 	completionTextFormatSnippet = 2
 )
 
@@ -76,6 +77,7 @@ var keywordCompletions = []completionItem{
 	{Label: "orchestrate", Kind: completionItemKindKeyword, Detail: "Orchestration definition or action"},
 	{Label: "service", Kind: completionItemKindKeyword, Detail: "Service definition"},
 	{Label: "attached", Kind: completionItemKindKeyword, Detail: "Interactive run modifier"},
+	{Label: "with sudo", Kind: completionItemKindKeyword, Detail: "Escalate one run command as root"},
 	{Label: "git policy", Kind: completionItemKindKeyword, Detail: "Git conventions policy block"},
 	{Label: "open url", Kind: completionItemKindKeyword, Detail: "Open a URL or file in the default application"},
 	{Label: "git validate", Kind: completionItemKindKeyword, Detail: "Validate git conventions"},
@@ -100,6 +102,27 @@ type Server struct {
 
 type serverState struct {
 	shutdownRequested bool
+	snippetsSupported bool
+}
+
+type initializeParams struct {
+	Capabilities clientCapabilities `json:"capabilities"`
+}
+
+type clientCapabilities struct {
+	TextDocument textDocumentClientCapabilities `json:"textDocument"`
+}
+
+type textDocumentClientCapabilities struct {
+	Completion completionClientCapabilities `json:"completion"`
+}
+
+type completionClientCapabilities struct {
+	CompletionItem completionItemClientCapabilities `json:"completionItem"`
+}
+
+type completionItemClientCapabilities struct {
+	SnippetSupport bool `json:"snippetSupport"`
 }
 
 type message struct {
@@ -201,7 +224,7 @@ type diagnostic struct {
 	Source   string   `json:"source,omitempty"`
 	Message  string   `json:"message"`
 	Range    lspRange `json:"range"`
-	Severity int      `json:"severity,omitempty"`
+	Severity int      `json:"severity,omitzero"`
 }
 
 type lspRange struct {
@@ -220,8 +243,8 @@ type completionItem struct {
 	Label            string         `json:"label"`
 	Detail           string         `json:"detail,omitempty"`
 	InsertText       string         `json:"insertText,omitempty"`
-	Kind             int            `json:"kind,omitempty"`
-	InsertTextFormat int            `json:"insertTextFormat,omitempty"`
+	Kind             int            `json:"kind,omitzero"`
+	InsertTextFormat int            `json:"insertTextFormat,omitzero"`
 }
 
 type textEdit struct {
@@ -275,6 +298,20 @@ func (s *Server) Run() error {
 func (s *Server) handleMessage(msg message) (bool, error) {
 	switch msg.Method {
 	case "initialize":
+		var params initializeParams
+		if len(msg.Params) > 0 {
+			if err := json.Unmarshal(msg.Params, &params); err != nil {
+				return false, s.writeResponse(message{
+					JSONRPC: "2.0",
+					ID:      msg.ID,
+					Error: &responseError{
+						Code:    -32602,
+						Message: "invalid initialize params",
+					},
+				})
+			}
+		}
+		s.state.snippetsSupported = params.Capabilities.TextDocument.Completion.CompletionItem.SnippetSupport
 		return false, s.writeResponse(message{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
@@ -341,7 +378,7 @@ func (s *Server) handleMessage(msg message) (bool, error) {
 			return false, err
 		}
 		text := s.docs[params.TextDocument.URI]
-		items := completionsForSource(params.TextDocument.URI, text, params.Position)
+		items := completionsForSourceWithSnippets(params.TextDocument.URI, text, s.state.snippetsSupported, params.Position)
 		return false, s.writeResponse(message{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
@@ -444,9 +481,16 @@ func diagnosticsForSource(uri, text string) []diagnostic {
 }
 
 func completionsForSource(uri, text string, positions ...position) []completionItem {
+	return completionsForSourceWithSnippets(uri, text, true, positions...)
+}
+
+// completionsForSourceWithSnippets builds the completion list. Snippet items
+// are only offered when the client declared snippetSupport during initialize,
+// because a client that did not must not receive snippet-format items.
+func completionsForSourceWithSnippets(uri, text string, snippets bool, positions ...position) []completionItem {
 	items := make([]completionItem, 0, len(keywordCompletions)+len(annotationEntries)+8)
 	items = append(items, keywordCompletions...)
-	items = append(items, annotationCompletionItems(annotationCompletionRange(text, positions...))...)
+	items = append(items, annotationCompletionItems(annotationCompletionRange(text, positions...), snippets)...)
 
 	seen := map[string]struct{}{}
 	for _, item := range items {
@@ -597,7 +641,31 @@ func (s *Server) readPayload() ([]byte, error) {
 }
 
 func (s *Server) writeResponse(msg message) error {
-	return s.writeMessage(msg)
+	// A successful response always carries a result member, including a JSON
+	// null when the request has no result. Marshal that envelope explicitly:
+	// the message struct's result field is omitempty, and json/v2 treats a
+	// null as an empty value, which would leave a response with neither result
+	// nor error, which the base protocol forbids.
+	if msg.Error != nil {
+		return s.writeMessage(msg)
+	}
+	jsonrpc := msg.JSONRPC
+	if jsonrpc == "" {
+		jsonrpc = "2.0"
+	}
+	payload, err := json.Marshal(struct {
+		Result  any            `json:"result"`
+		JSONRPC string         `json:"jsonrpc"`
+		ID      jsontext.Value `json:"id"`
+	}{
+		JSONRPC: jsonrpc,
+		ID:      msg.ID,
+		Result:  msg.Result,
+	})
+	if err != nil {
+		return err
+	}
+	return s.writePayload(payload)
 }
 
 func (s *Server) writeNotification(method string, params any) error {
@@ -616,11 +684,14 @@ func (s *Server) writeMessage(msg message) error {
 	if err != nil {
 		return err
 	}
+	return s.writePayload(payload)
+}
 
+func (s *Server) writePayload(payload []byte) error {
 	var frame bytes.Buffer
 	fmt.Fprintf(&frame, "Content-Length: %d\r\n\r\n", len(payload))
 	frame.Write(payload)
-	_, err = s.out.Write(frame.Bytes())
+	_, err := s.out.Write(frame.Bytes())
 	return err
 }
 

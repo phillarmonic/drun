@@ -384,14 +384,23 @@ func (e *Engine) ExecuteWithParamsAndFile(program *ast.Program, taskName string,
 		originalCwd = "" // fallback: will be re-resolved per call
 	}
 
+	// Own the interrupt path for the rest of the run. A Ctrl+C cancels the
+	// running child through the context, and the first signal is remembered so
+	// the run can exit with the signal status. Cleanup (finally, teardown)
+	// detaches the context so it still runs.
+	interrupts := newRunSignals()
+	defer interrupts.Stop()
+
 	// Create execution context with parameters
 	ctx := &ExecutionContext{
 		Parameters:         make(map[string]*types.Value, 8), // Pre-allocate for typical parameter count
 		Variables:          make(map[string]string, 16),      // Pre-allocate for typical variable count
+		TempDirs:           &tempDirTracker{},                // directories from `create temp dir`
 		Project:            projectCtx,
 		CurrentFile:        currentFile,
 		Program:            program,
 		OriginalWorkingDir: originalCwd,
+		InterruptContext:   interrupts.Context(),
 	}
 
 	// Arm the per-step ci summary when the invoked task runs in ci mode.
@@ -402,6 +411,35 @@ func (e *Engine) ExecuteWithParamsAndFile(program *ast.Program, taskName string,
 		if err := e.executor.ExecuteHooks("setup", plan.Hooks.SetupHooks, ctx, true); err != nil {
 			return fmt.Errorf("setup hook failed: %w", err)
 		}
+	}
+
+	// Remove directories made by `create temp dir` however the run ends. This
+	// defer is registered before the teardown hook one, so it runs after it
+	// (defers unwind last-in-first-out): a teardown hook may still read what a
+	// task left in its temp directory.
+	defer func() {
+		_ = ctx.withoutInterrupt(func() error {
+			e.removeTempDirs(ctx)
+			return nil
+		})
+	}()
+
+	// Execute drun teardown hooks on every outcome below, success or failure.
+	// Teardown is cleanup, so a script that tears down a compose stack or a
+	// temp directory in `on drun teardown` must still do so after a failed
+	// step. It is registered once setup has succeeded (there is nothing to
+	// tear down if setup failed) and runs after the task loop's own result is
+	// decided, so the task's exit status and error are preserved: a teardown
+	// failure is logged without replacing them.
+	if plan.Hooks != nil && len(plan.Hooks.TeardownHooks) > 0 {
+		defer func() {
+			_ = ctx.withoutInterrupt(func() error {
+				if hookErr := e.executor.ExecuteHooks("teardown", plan.Hooks.TeardownHooks, ctx, false); hookErr != nil {
+					_, _ = fmt.Fprintf(e.output, "⚠️  teardown hook failed: %v\n", hookErr)
+				}
+				return nil
+			})
+		}()
 	}
 
 	// Execute all tasks in the planned execution order
@@ -445,7 +483,22 @@ func (e *Engine) ExecuteWithParamsAndFile(program *ast.Program, taskName string,
 					return nil
 				}
 				e.finishCIRun(taskName, ciStatusFailed)
-				return fmt.Errorf("task '%s' failed: %w", currentTaskName, err)
+
+				taskErr := fmt.Errorf("task '%s' failed: %w", currentTaskName, err)
+				// An interrupt is the run's result even when the script handles
+				// the failure, so the command exits with the signal status.
+				if sig := interrupts.Signal(); sig != nil {
+					return &InterruptError{Signal: sig, Cause: taskErr}
+				}
+				return taskErr
+			}
+
+			// A catch-all clause can swallow the error a cancelled child raised.
+			// The interrupt still ends the run once the statement (and its
+			// finally block) has finished.
+			if sig := interrupts.Signal(); sig != nil {
+				e.finishCIRun(taskName, ciStatusFailed)
+				return &InterruptError{Signal: sig}
 			}
 		}
 
@@ -463,14 +516,6 @@ func (e *Engine) ExecuteWithParamsAndFile(program *ast.Program, taskName string,
 
 	// Print the per-step ci summary once the full run is known.
 	e.finishCIRun(taskName, ciStatusPassed)
-
-	// Execute drun teardown hooks (best-effort)
-	if plan.Hooks != nil && len(plan.Hooks.TeardownHooks) > 0 {
-		if err := e.executor.ExecuteHooks("teardown", plan.Hooks.TeardownHooks, ctx, false); err != nil {
-			// Teardown hook failures are logged but don't fail the execution
-			_, _ = fmt.Fprintf(e.output, "⚠️  teardown hook failed: %v\n", err)
-		}
-	}
 
 	return nil
 }
@@ -1139,6 +1184,7 @@ func (e *Engine) executeTaskCall(callStmt *statement.TaskCall, ctx *ExecutionCon
 	callCtx := &ExecutionContext{
 		Parameters:       make(map[string]*types.Value, 8),
 		Variables:        make(map[string]string, 16),
+		TempDirs:         ctx.TempDirs, // temp dirs made by the callee belong to the run
 		Project:          ctx.Project,
 		CurrentFile:      ctx.CurrentFile,
 		CurrentTask:      callStmt.TaskName,
@@ -1296,6 +1342,7 @@ func (e *Engine) executeTaskFromTemplate(tfts *statement.TaskFromTemplate, ctx *
 	taskCtx := &ExecutionContext{
 		Parameters:  make(map[string]*types.Value, 8),
 		Variables:   make(map[string]string, 16),
+		TempDirs:    ctx.TempDirs, // temp dirs made by the callee belong to the run
 		Project:     ctx.Project,
 		CurrentFile: ctx.CurrentFile,
 		CurrentTask: tfts.Name,

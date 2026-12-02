@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+	"sync"
+
 	"github.com/phillarmonic/drun/v2/internal/ast"
 	"github.com/phillarmonic/drun/v2/internal/domain/statement"
 	"github.com/phillarmonic/drun/v2/internal/engine/hooks"
@@ -11,8 +14,11 @@ import (
 // ExecutionContext holds parameter values and other runtime context
 type ExecutionContext struct {
 	CurrentCaughtError error
+	InterruptContext   context.Context         // cancelled when the run is interrupted; nil outside a run and during cleanup
 	Parameters         map[string]*types.Value // parameter name -> typed value
 	Variables          map[string]string       // captured variables from shell commands
+	Lists              map[string][]string     // captured variables stored one element per line
+	TempDirs           *tempDirTracker         // directories from `create temp dir`, removed when the run ends
 	Project            *ProjectContext         // project-level settings and hooks
 	Program            *ast.Program            // the AST program being executed
 	CurrentFile        string                  // path to the current drun file being executed
@@ -21,6 +27,64 @@ type ExecutionContext struct {
 	CurrentNamespace   string                  // namespace of currently executing task/template (for transitive resolution)
 	WorkingDir         string                  // override working directory for shell commands (empty = use process cwd)
 	OriginalWorkingDir string                  // the cwd captured at task start; relative paths are resolved from here
+}
+
+// tempDirTracker records the directories created by `create temp dir`. The
+// tracker is shared by every context derived from a run, so a directory made
+// inside a loop body or a called task is still removed when the run ends.
+type tempDirTracker struct {
+	paths []string
+	mu    sync.Mutex
+}
+
+func (t *tempDirTracker) add(path string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.paths = append(t.paths, path)
+}
+
+// drain returns the recorded paths and forgets them, so a second teardown
+// does not try to remove the same directory twice.
+func (t *tempDirTracker) drain() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	paths := t.paths
+	t.paths = nil
+	return paths
+}
+
+// registerTempDir records a directory created by `create temp dir` so the run
+// removes it on teardown, including after a failed task.
+func (ctx *ExecutionContext) registerTempDir(path string) {
+	if ctx == nil || path == "" {
+		return
+	}
+	if ctx.TempDirs == nil {
+		ctx.TempDirs = &tempDirTracker{}
+	}
+	ctx.TempDirs.add(path)
+}
+
+// drainTempDirs returns the temp directories registered during the run and
+// forgets them, so the teardown path removes each one exactly once.
+func (ctx *ExecutionContext) drainTempDirs() []string {
+	if ctx == nil || ctx.TempDirs == nil {
+		return nil
+	}
+	return ctx.TempDirs.drain()
+}
+
+// withoutInterrupt runs fn with the run's interrupt context detached, so user
+// cleanup (a finally block or an on drun teardown hook) still executes after
+// Ctrl+C instead of failing the moment it starts a child process.
+func (ctx *ExecutionContext) withoutInterrupt(fn func() error) error {
+	if ctx == nil {
+		return fn()
+	}
+	saved := ctx.InterruptContext
+	ctx.InterruptContext = nil
+	defer func() { ctx.InterruptContext = saved }()
+	return fn()
 }
 
 // Implement interpolation.Context interface

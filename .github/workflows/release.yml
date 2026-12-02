@@ -22,6 +22,7 @@ concurrency:
 env:
   GOLANGCI_LINT_VERSION: v2.15.0
   GOVULNCHECK_VERSION: v1.9.0
+  LSPDEV_VERSION: v0.1.0
 
 jobs:
   # Check dependencies before spending compute on linting, tests, or builds.
@@ -100,6 +101,13 @@ jobs:
 
     - name: Download dependencies
       run: go mod download
+
+    # Keeps the LSP suites and conformance check in the release gate instead of
+    # skipped; the pin matches the test workflow.
+    - name: Setup lspdev
+      uses: phillarmonic/setup-lspdev@v1
+      with:
+        version: ${{ env.LSPDEV_VERSION }}
 
     - name: Run tests
       run: ./scripts/test-ci.sh
@@ -228,8 +236,10 @@ jobs:
           VERSION="dev"
         fi
         
-        # Build with version information
+        # Build with version information. -trimpath keeps build-machine paths out of
+        # the binary; -s -w strip the symbol table and DWARF debug info.
         go build \
+          -trimpath \
           -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${{ github.sha }} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
           -o dist/${{ matrix.goos }}-${{ matrix.goarch }}/${{ steps.binary.outputs.filename }} \
           ./cmd/xdrun
@@ -265,17 +275,11 @@ jobs:
         
         # Compress the binary using UPX with platform-specific options
         if [ "${{ matrix.goos }}" = "windows" ]; then
-          # Windows binaries - ARM64 is not supported by UPX yet
-          if [ "${{ matrix.goarch }}" = "arm64" ]; then
-            echo "ℹ️  Skipping UPX compression for Windows ARM64 (not supported by UPX)"
-          else
-            # Windows x64 - use --best compression
-            if upx --best "$BINARY_PATH" 2>/dev/null; then
-              echo "✅ Windows binary compressed successfully"
-            else
-              echo "⚠️  UPX compression failed for Windows ${{ matrix.goarch }} binary"
-            fi
-          fi
+          # Windows binaries are shipped uncompressed for now: Microsoft Defender
+          # has been flagging UPX-packed executables, and a released binary that
+          # antivirus quarantines is worse than a larger download.
+          # TODO: re-enable for windows/amd64 once Defender stops complaining.
+          echo "ℹ️  Skipping UPX compression for Windows ${{ matrix.goarch }} (uncompressed Windows releases)"
         elif [ "${{ matrix.goos }}" = "darwin" ]; then
           if upx --best "$BINARY_PATH" 2>/dev/null; then
             echo "✅ macOS binary compressed successfully"
@@ -305,9 +309,10 @@ jobs:
         file "$BINARY_PATH"
         
         # Verify the compressed binary with platform-specific handling
-        if [ "${{ matrix.goos }}" = "windows" ] && [ "${{ matrix.goarch }}" = "arm64" ]; then
-          # Windows ARM64 - UPX compression was skipped
-          echo "ℹ️  Windows ARM64 binary not compressed with UPX (platform not supported)"
+        if [ "${{ matrix.goos }}" = "windows" ]; then
+          # Windows binaries are shipped uncompressed (UPX packing trips Defender),
+          # so there is nothing to verify.
+          echo "ℹ️  Windows ${{ matrix.goarch }} binary intentionally not compressed with UPX"
         elif [ "${{ matrix.goos }}" = "darwin" ]; then
           if upx -t "$BINARY_PATH" 2>/dev/null; then
             echo "✅ macOS binary successfully compressed with UPX"
@@ -315,7 +320,7 @@ jobs:
             echo "ℹ️  macOS binary not compressed with UPX"
           fi
         else
-          # For Linux and Windows x64, verify UPX compression
+          # For Linux binaries, verify UPX compression
           if upx -t "$BINARY_PATH" 2>/dev/null; then
             echo "✅ Binary successfully compressed with UPX"
           else
@@ -420,7 +425,8 @@ jobs:
         echo "| Windows | arm64 | \`xdrun-windows-arm64.exe\` |" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "### ⚡ Performance Features:" >> $GITHUB_STEP_SUMMARY
-        echo "- **Linux & Windows x64**: UPX compressed for minimal size" >> $GITHUB_STEP_SUMMARY
+        echo "- **Linux**: UPX compressed for minimal size" >> $GITHUB_STEP_SUMMARY
+        echo "- **Windows**: shipped uncompressed (UPX packing trips Microsoft Defender)" >> $GITHUB_STEP_SUMMARY
         echo "- **All binaries**: Statically linked, no dependencies" >> $GITHUB_STEP_SUMMARY
         echo "- **High performance**: Microsecond-level operations" >> $GITHUB_STEP_SUMMARY
         echo "- **Cross-platform**: Native binaries for all major platforms" >> $GITHUB_STEP_SUMMARY

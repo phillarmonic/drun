@@ -27,6 +27,7 @@ type Result struct {
 
 // Options configures shell command execution
 type Options struct {
+	Context       context.Context   // Parent context; cancellation stops the child process group
 	Output        io.Writer         // Where to stream output (if StreamOutput is true)
 	Environment   map[string]string // Additional environment variables
 	WorkingDir    string            // Working directory for the command
@@ -36,6 +37,7 @@ type Options struct {
 	StreamOutput  bool              // Whether to stream output in real-time
 	IgnoreErrors  bool              // Whether to ignore non-zero exit codes
 	Attached      bool              // Whether to keep stdin attached and allocate a TTY when possible
+	Sudo          bool              // Escalate this command through sudo instead of running as the caller
 }
 
 // DefaultOptions returns sensible default options
@@ -50,6 +52,7 @@ func DefaultOptions() *Options {
 		Shell:         defaultShell(),
 		IgnoreErrors:  false,
 		Attached:      false,
+		Sudo:          false,
 	}
 }
 
@@ -238,19 +241,34 @@ func Execute(command string, opts *Options) (*Result, error) {
 
 	start := time.Now()
 
-	// Create context with timeout if specified
+	// Derive the command context from the caller's context so an interrupt (or a
+	// cancelled run) stops the child, then layer the command timeout on top of it
+	// when one was requested.
+	parent := context.Background()
+	if opts.Context != nil {
+		parent = opts.Context
+	}
+
 	var ctx context.Context
 	var cancel context.CancelFunc
 
 	if opts.Timeout > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), opts.Timeout)
-		defer cancel()
+		ctx, cancel = context.WithTimeout(parent, opts.Timeout)
 	} else {
-		ctx = context.Background()
+		ctx, cancel = context.WithCancel(parent)
 	}
+	defer cancel()
 
 	// Create the command
 	cmd := buildCommand(ctx, command, opts)
+
+	// A plain (non-attached) child runs in its own process group so a cancelled
+	// context can kill the whole tree instead of leaving grandchildren behind.
+	// An attached child stays in the terminal's foreground group, because moving
+	// it to a background group would make its stdin reads stop with SIGTTIN.
+	if !opts.Attached {
+		configureProcessGroup(cmd)
+	}
 
 	// Explicitly set stdin to nil to prevent commands from hanging waiting for input
 	// This is important for non-interactive command execution.
@@ -365,6 +383,22 @@ func Execute(command string, opts *Options) (*Result, error) {
 
 	// Check if we should treat this as an error
 	if !result.Success && !opts.IgnoreErrors {
+		// A deadline kill reaches us as a bare exit error, so name the limit the
+		// caller asked for instead of reporting a signal-shaped exit code.
+		if opts.Timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return result, fmt.Errorf("command timed out after %s", opts.Timeout)
+		}
+		// A cancelled parent context means the run was interrupted, not that the
+		// command failed on its own; name the interruption so the caller reports
+		// the signal status instead of a bogus exit code.
+		if opts.Context != nil && opts.Context.Err() != nil {
+			return result, fmt.Errorf("command interrupted: %w", opts.Context.Err())
+		}
+		// sudo refusing to escalate is a policy failure, not a command failure:
+		// name the missing permission instead of sudo's own exit code.
+		if opts.Sudo && isSudoAuthFailure(result) {
+			return result, errors.New(sudoRemedy(opts.Attached))
+		}
 		return result, fmt.Errorf("command failed with exit code %d%s", result.ExitCode, formatFailureOutput(result))
 	}
 
@@ -388,26 +422,81 @@ func formatFailureOutput(result *Result) string {
 }
 
 func buildCommand(ctx context.Context, command string, opts *Options) *exec.Cmd {
+	argv := shellArgv(command, opts)
 	if opts.Attached {
-		return createTTYCommand(ctx, command, opts.Shell)
+		return createTTYCommand(ctx, argv)
 	}
 
 	// #nosec G204 -- task execution intentionally invokes the configured shell with a user-authored command.
-	return exec.CommandContext(ctx, opts.Shell, shellCommandArgs(opts.Shell, command)...)
+	return exec.CommandContext(ctx, argv[0], argv[1:]...)
 }
 
-func createTTYCommand(ctx context.Context, command, shellPath string) *exec.Cmd {
+// shellArgv builds the argument vector for one command. sudo wraps the shell
+// rather than the command string, so an escalated command keeps exactly the
+// shell and quoting the task declared. A non-attached child has no terminal for
+// a password prompt, so sudo runs with -n and fails fast instead of blocking on
+// input nobody can provide.
+func shellArgv(command string, opts *Options) []string {
+	shellPath := opts.Shell
+	argv := append([]string{shellPath}, shellCommandArgs(shellPath, command)...)
+	if !opts.Sudo {
+		return argv
+	}
+	if opts.Attached {
+		return append([]string{"sudo"}, argv...)
+	}
+	return append([]string{"sudo", "-n"}, argv...)
+}
+
+func createTTYCommand(ctx context.Context, argv []string) *exec.Cmd {
 	switch runtime.GOOS {
 	case "darwin":
 		// #nosec G204 -- interactive task execution intentionally invokes the selected shell command in a TTY.
-		return exec.CommandContext(ctx, "script", "-q", "/dev/null", shellPath, "-c", command)
+		return exec.CommandContext(ctx, "script", append([]string{"-q", "/dev/null"}, argv...)...)
 	case "linux":
 		// #nosec G204 -- interactive task execution intentionally invokes the selected shell command in a TTY.
-		return exec.CommandContext(ctx, "script", "-q", "-e", "-c", fmt.Sprintf("%s -c %q", shellPath, command), "/dev/null")
+		return exec.CommandContext(ctx, "script", "-q", "-e", "-c", quoteArgv(argv), "/dev/null")
 	default:
 		// #nosec G204 -- interactive task execution intentionally invokes the selected shell command in a TTY.
-		return exec.CommandContext(ctx, shellPath, shellCommandArgs(shellPath, command)...)
+		return exec.CommandContext(ctx, argv[0], argv[1:]...)
 	}
+}
+
+// quoteArgv renders an argument vector as the single command string that the
+// systems whose script(1) takes one argument want.
+func quoteArgv(argv []string) string {
+	quoted := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		if strings.ContainsAny(arg, " \t\n\"'\\") {
+			quoted = append(quoted, fmt.Sprintf("%q", arg))
+			continue
+		}
+		quoted = append(quoted, arg)
+	}
+	return strings.Join(quoted, " ")
+}
+
+// isSudoAuthFailure reports whether sudo itself refused the escalation, as
+// opposed to the elevated command running and failing on its own.
+func isSudoAuthFailure(result *Result) bool {
+	if result == nil {
+		return false
+	}
+	stderr := strings.ToLower(result.Stderr)
+	if !strings.Contains(stderr, "sudo:") {
+		return false
+	}
+	return strings.Contains(stderr, "password") ||
+		strings.Contains(stderr, "askpass") ||
+		strings.Contains(stderr, "terminal is required")
+}
+
+// sudoRemedy names the ways an escalation can be made answerable.
+func sudoRemedy(attached bool) string {
+	if attached {
+		return "sudo could not escalate: the password prompt was declined or no passwordless rule matched"
+	}
+	return "sudo needs a password, but this run has no terminal: add the 'attached' modifier so sudo can prompt, or grant passwordless sudo for this command"
 }
 
 // ExecuteSimple runs a command with default options and returns just the output

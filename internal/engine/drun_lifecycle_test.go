@@ -121,3 +121,91 @@ task "test":
 		})
 	}
 }
+
+// executeLifecycleSource parses and runs one task, returning everything the
+// engine wrote to its output writer alongside the execution error.
+func executeLifecycleSource(t *testing.T, input, taskName string) (string, error) {
+	t.Helper()
+
+	l := lexer.NewLexer(input)
+	p := parser.NewParser(l)
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("Parse errors: %v", p.Errors())
+	}
+
+	var output bytes.Buffer
+	err := NewEngine(&output).Execute(program, taskName)
+	return output.String(), err
+}
+
+// Teardown is the run's cleanup, so it has to happen when the task fails too:
+// scripts otherwise hand the same work to `trap`. The failure must remain the
+// run's result, so the command still exits non-zero.
+func TestDrunTeardownRunsOnTaskFailure(t *testing.T) {
+	output, err := executeLifecycleSource(t, `version: 2.0
+
+project "myapp":
+  on drun teardown:
+    info "teardown ran"
+
+task "deploy":
+  info "Deploying application"
+  run "exit 7"`, "deploy")
+
+	if err == nil {
+		t.Fatalf("expected the failing task to fail the run, output:\n%s", output)
+	}
+	if !strings.Contains(err.Error(), "exit code 7") {
+		t.Fatalf("error = %q, want the original failure status preserved", err)
+	}
+	if !strings.Contains(output, "teardown ran") {
+		t.Fatalf("teardown did not run after the failure, output:\n%s", output)
+	}
+
+	deployAt := strings.Index(output, "Deploying application")
+	teardownAt := strings.Index(output, "teardown ran")
+	if deployAt == -1 || teardownAt < deployAt {
+		t.Fatalf("teardown did not run after the task body, output:\n%s", output)
+	}
+}
+
+// A successful run keeps the ordering it always had and runs teardown once.
+func TestDrunTeardownRunsOnceOnSuccess(t *testing.T) {
+	output, err := executeLifecycleSource(t, `version: 2.0
+
+project "myapp":
+  on drun setup:
+    info "setup ran"
+
+  before any task:
+    info "before ran"
+
+  after any task:
+    info "after ran"
+
+  on drun teardown:
+    info "teardown ran"
+
+task "deploy":
+  info "task body ran"`, "deploy")
+	if err != nil {
+		t.Fatalf("Unexpected execution error: %v", err)
+	}
+	if got := strings.Count(output, "teardown ran"); got != 1 {
+		t.Fatalf("teardown ran %d times, want exactly once, output:\n%s", got, output)
+	}
+
+	wantOrder := []string{"setup ran", "before ran", "task body ran", "after ran", "teardown ran"}
+	lastIndex := -1
+	for _, want := range wantOrder {
+		index := strings.Index(output, want)
+		if index == -1 {
+			t.Fatalf("expected output to contain %q, output:\n%s", want, output)
+		}
+		if index < lastIndex {
+			t.Fatalf("expected %q after the previous message, output:\n%s", want, output)
+		}
+		lastIndex = index
+	}
+}
