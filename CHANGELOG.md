@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Raised the Go floor to 1.27.4 for GO-2026-6859, a `net/http` header race in `MaxBytesReader` that `govulncheck` traces through the remote fetcher and the update downloader. The vulnerability gate failed on 1.27.3, and CI reads the compiler version from `go.mod`, so the bump also changes the compiler behind published binaries.
+
 ## [2.31.0] - 2026-11-10
 
 ### Added
