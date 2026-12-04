@@ -1,17 +1,12 @@
 name: Build and Release
 
+# A release tag is the only entry point. Pull requests are validated by the
+# Test Suite workflow, so running this one on a PR would build the release
+# matrix a second time for the same commit.
 on:
   push:
     tags:
       - 'v*.*.*'
-  pull_request:
-    types: [ opened, synchronize, reopened, ready_for_review ]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'examples/**/*.md'
-      - 'LICENSE'
-      - 'TEMPLATE_FUNCTIONS.md'
 
 # Cancel previous runs when new commits are pushed
 concurrency:
@@ -28,7 +23,6 @@ jobs:
   # Check dependencies before spending compute on linting, tests, or builds.
   vulnerability-check:
     name: Vulnerability Check
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
@@ -60,7 +54,6 @@ jobs:
   # Lint runs after the vulnerability gate (same as test workflow).
   lint:
     name: Lint
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     needs: vulnerability-check
     steps:
@@ -180,8 +173,11 @@ jobs:
     - name: Install dependencies
       run: go mod download
 
+    # Only Linux binaries are packed. Windows ships uncompressed because
+    # Microsoft Defender flags UPX-packed executables, and UPX cannot pack
+    # Mach-O binaries at all, so the Darwin builds never needed it.
     - name: Install UPX (Homebrew)
-      if: matrix.runner == 'ubuntu-latest' || matrix.runner == 'macos-latest'
+      if: matrix.goos == 'linux'
       run: |
         set -euo pipefail
 
@@ -269,63 +265,32 @@ jobs:
       shell: bash
 
     - name: Compress binary with UPX
+      if: matrix.goos == 'linux'
       run: |
         BINARY_PATH="dist/${{ matrix.goos }}-${{ matrix.goarch }}/${{ steps.binary.outputs.filename }}"
         echo "Compressing $BINARY_PATH with UPX"
         
-        # Compress the binary using UPX with platform-specific options
-        if [ "${{ matrix.goos }}" = "windows" ]; then
-          # Windows binaries are shipped uncompressed for now: Microsoft Defender
-          # has been flagging UPX-packed executables, and a released binary that
-          # antivirus quarantines is worse than a larger download.
-          # TODO: re-enable for windows/amd64 once Defender stops complaining.
-          echo "ℹ️  Skipping UPX compression for Windows ${{ matrix.goarch }} (uncompressed Windows releases)"
-        elif [ "${{ matrix.goos }}" = "darwin" ]; then
-          if upx --best "$BINARY_PATH" 2>/dev/null; then
-            echo "✅ macOS binary compressed successfully"
-          else
-            echo "⚠️  UPX compression failed for macOS binary"
-          fi
+        if upx --best "$BINARY_PATH" 2>/dev/null; then
+          echo "✅ Linux binary compressed successfully"
         else
-          # Linux binaries - use --best compression (should always work)
-          if upx --best "$BINARY_PATH" 2>/dev/null; then
-            echo "✅ Linux binary compressed successfully"
-          else
-            echo "⚠️  UPX compression failed for Linux ${{ matrix.goarch }} binary"
-          fi
+          echo "⚠️  UPX compression failed for Linux ${{ matrix.goarch }} binary"
         fi
         
-        # Display the binary size (compressed or uncompressed)
         echo "Binary size:"
         du -h "$BINARY_PATH"
       shell: bash
 
     - name: Verify UPX compression
+      if: matrix.goos == 'linux'
       run: |
         BINARY_PATH="dist/${{ matrix.goos }}-${{ matrix.goarch }}/${{ steps.binary.outputs.filename }}"
         echo "Verifying UPX compression for $BINARY_PATH"
-        
-        # Check the file type
         file "$BINARY_PATH"
         
-        # Verify the compressed binary with platform-specific handling
-        if [ "${{ matrix.goos }}" = "windows" ]; then
-          # Windows binaries are shipped uncompressed (UPX packing trips Defender),
-          # so there is nothing to verify.
-          echo "ℹ️  Windows ${{ matrix.goarch }} binary intentionally not compressed with UPX"
-        elif [ "${{ matrix.goos }}" = "darwin" ]; then
-          if upx -t "$BINARY_PATH" 2>/dev/null; then
-            echo "✅ macOS binary successfully compressed with UPX"
-          else
-            echo "ℹ️  macOS binary not compressed with UPX"
-          fi
+        if upx -t "$BINARY_PATH" 2>/dev/null; then
+          echo "✅ Binary successfully compressed with UPX"
         else
-          # For Linux binaries, verify UPX compression
-          if upx -t "$BINARY_PATH" 2>/dev/null; then
-            echo "✅ Binary successfully compressed with UPX"
-          else
-            echo "ℹ️  Binary not compressed with UPX (compression may have failed)"
-          fi
+          echo "ℹ️  Binary not compressed with UPX (compression may have failed)"
         fi
       shell: bash
 

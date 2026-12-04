@@ -173,6 +173,29 @@ jobs:
         flags: unittests
         name: codecov-umbrella
 
+  # Fuzzing used to run only inside the release gate. Now that the release
+  # workflow is tag-only, the pull request path keeps the coverage here.
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Set up Go
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+        cache: true
+        cache-dependency-path: go.sum
+
+    - name: Download dependencies
+      run: go mod download
+
+    - name: Run semantic fuzzing
+      run: ./scripts/fuzz-examples.sh 50
+
   # Build job also depends on successful lint
   build:
     name: Build
