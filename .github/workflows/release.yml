@@ -395,6 +395,15 @@ jobs:
       run: |
         ls -la release-assets
 
+    # The setup action verifies the binary against this file before it adds it
+    # to PATH, so every release has to carry the checksums beside the binaries.
+    - name: Write SHA256SUMS
+      run: |
+        cd release-assets
+        sha256sum xdrun-* > SHA256SUMS
+        echo "Checksums:"
+        cat SHA256SUMS
+
     # The release body is the promoted changelog section, so it says what
     # changed for someone installing it instead of listing pull request
     # titles. A missing or empty section fails before the release publishes.
