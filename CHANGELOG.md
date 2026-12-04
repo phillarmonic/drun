@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [2.33.0] - 2026-12-04
+
+### Added
+
 - Release assets include a `SHA256SUMS` file covering every platform binary,
   so `phillarmonic/setup-drun` can verify a download before it reaches PATH.
 
