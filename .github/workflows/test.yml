@@ -49,7 +49,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     # govulncheck publishes no release assets, so it compiles from source under
@@ -82,7 +83,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
@@ -141,7 +143,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
@@ -246,7 +249,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
@@ -294,7 +298,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
