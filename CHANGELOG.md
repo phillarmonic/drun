@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+### Security
+
+## [2.33.2] - 2026-12-22
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
 - An unreadable `~/.drun/secrets.enc` is reported and left alone. `xdrun` treated
   it as empty, and storing the next secret overwrote it. Renaming the computer was
   enough to cause this.
