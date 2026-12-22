@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `xdrun` no longer keeps `~/.drun/cache.solo` open while a task runs. Every run
+  opened the cache up front and held it until the end, so a nested or parallel
+  `xdrun` failed on Windows because the file was in use. The cache now opens
+  only for the moment it is read or written, and a run that never needs it does
+  not touch the file.
+- Remote includes use the cache. They were fetched again on every run even
+  though verbose output reported caching as enabled.
+- A failed cache write no longer fails provisioning or `--from-template` after
+  the content was fetched.
+- The docs no longer promise that expired includes are served when the network
+  is down, which never worked.
+
 ### Security
 
 ## [2.33.0] - 2026-12-04

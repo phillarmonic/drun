@@ -211,9 +211,9 @@ func fetchInitTemplateContent(url string) ([]byte, error) {
 		return nil, err
 	}
 
-	if err := cacheManager.Set(cacheKey, content, initTemplateCacheDuration); err != nil {
-		return nil, fmt.Errorf("failed to cache remote template content: %w", err)
-	}
+	// The content is already here, so a busy or broken cache must not fail the
+	// command. The next one fetches it again.
+	_ = cacheManager.Set(cacheKey, content, initTemplateCacheDuration)
 
 	return content, nil
 }

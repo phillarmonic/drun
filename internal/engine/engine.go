@@ -146,6 +146,7 @@ func NewEngineWithOptions(opts ...Option) *Engine {
 		githubFetcher:    githubFetcher,
 		httpsFetcher:     httpsFetcher,
 		drunhubFetcher:   drunhubFetcher,
+		cacheManager:     options.CacheManager,
 
 		// Domain services
 		taskRegistry:   options.TaskRegistry,
@@ -280,6 +281,7 @@ func (e *Engine) SetCacheEnabled(enabled bool) error {
 	} else {
 		e.cacheManager, err = cache.NewManager(0, true) // disabled
 	}
+	e.includesResolver.SetCacheManager(e.cacheManager)
 	return err
 }
 
