@@ -118,11 +118,13 @@ task "cleanup":
 
 ### Fallback File
 
-When no platform keychain is available, secrets are stored in `~/.drun/secrets.enc`. The file is encrypted with a random key in `~/.drun/secrets.key`, which only your user can read.
+When no platform keychain can be used, secrets are stored in `~/.drun/secrets.enc`. The file is encrypted with a random key in `~/.drun/secrets.key`, which only your user can read.
 
 - **Keep the two files apart.** Anyone who has both can read your secrets, so do not commit, sync, or share them together.
 - **Back up the key.** Without `secrets.key`, the secrets cannot be recovered.
 - **Upgrade every `xdrun` that shares the file.** Version 2.33.1 and earlier cannot read the current format, and can overwrite the file.
+
+On macOS, `xdrun` uses the Keychain only if its binary is signed by a developer team. macOS ties each secret to the program that stored it, so an unsigned `xdrun` would lose access after every upgrade. The first signed version that you run moves the secrets from the file to the Keychain.
 
 Files from version 2.33.1 and earlier are converted the first time they are read. If a file cannot be decrypted, `xdrun` reports an error and leaves it unchanged. To start over, move `secrets.enc` away and store your secrets again.
 

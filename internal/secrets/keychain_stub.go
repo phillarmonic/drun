@@ -6,3 +6,7 @@ package secrets
 func NewKeychainBackend() (Backend, error) {
 	return nil, ErrBackendNotAvail
 }
+
+func detectKeychain() (Backend, string, error) {
+	return nil, "", ErrBackendNotAvail
+}

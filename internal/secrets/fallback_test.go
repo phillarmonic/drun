@@ -286,6 +286,24 @@ func TestFallbackParallelWriters(t *testing.T) {
 	}
 }
 
+// brokenBackend accepts secrets and returns something else.
+type brokenBackend struct{ FallbackBackend }
+
+func (*brokenBackend) Set(string, string) error   { return nil }
+func (*brokenBackend) Get(string) (string, error) { return "wrong", nil }
+
+func TestFallbackMoveKeepsFileOnFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets.enc")
+	mustSet(t, NewFallbackBackendWithPath(path), "key", "value")
+
+	file := openFallback(path)
+	if err := file.moveTo(&brokenBackend{}); err == nil {
+		t.Error("moveTo reported no error")
+	}
+	wantValue(t, file, "key", "value")
+	wantValue(t, NewFallbackBackendWithPath(path), "key", "value")
+}
+
 func TestFallbackKeepsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	link, target := filepath.Join(dir, "secrets.enc"), filepath.Join(dir, "real.enc")

@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enough to cause this.
 - Parallel `xdrun` processes no longer lose secrets in the fallback file. They now
   take turns through `~/.drun/secrets.lock`.
+- Keychain requests on macOS name the item class. Without it, macOS rejected every
+  request, so secrets always went to the fallback file. `xdrun` still uses the file
+  until its binaries are signed by a developer team, because macOS would lock an
+  unsigned `xdrun` out of its own secrets after every upgrade. The first signed
+  version moves existing secrets to the Keychain.
 
 ### Security
 

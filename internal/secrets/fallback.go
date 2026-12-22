@@ -51,12 +51,16 @@ type encryptedData struct {
 
 // NewFallbackBackend creates a new fallback backend with encrypted file storage
 func NewFallbackBackend() Backend {
+	return openFallback(defaultFallbackPath())
+}
+
+func defaultFallbackPath() string {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		homeDir = "."
 	}
 
-	return NewFallbackBackendWithPath(filepath.Join(homeDir, ".drun", "secrets.enc"))
+	return filepath.Join(homeDir, ".drun", "secrets.enc")
 }
 
 // NewFallbackBackendWithPath creates a new fallback backend with a custom
@@ -64,6 +68,10 @@ func NewFallbackBackend() Backend {
 //
 // A file that cannot be read is reported by the first operation that needs it.
 func NewFallbackBackendWithPath(storagePath string) Backend {
+	return openFallback(storagePath)
+}
+
+func openFallback(storagePath string) *FallbackBackend {
 	base := strings.TrimSuffix(storagePath, ".enc")
 	f := &FallbackBackend{
 		path:     storagePath,
@@ -164,6 +172,44 @@ func (f *FallbackBackend) update(change func()) error {
 	}
 	change()
 	return f.save()
+}
+
+// moveTo stores all secrets in another backend and removes the secrets file.
+// It keeps the file unless the other backend returns every secret correctly.
+// An entry in the file replaces the one in the other backend, because the file
+// is only written while that backend is unavailable.
+func (f *FallbackBackend) moveTo(target Backend) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if _, err := os.Stat(f.path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	unlock, err := f.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if _, f.loadErr = f.load(); f.loadErr != nil {
+		return f.loadErr
+	}
+	for key, value := range f.secrets {
+		if err := target.Set(key, value); err != nil {
+			return err
+		}
+		stored, err := target.Get(key)
+		if err != nil {
+			return err
+		}
+		if stored != value {
+			return fmt.Errorf("the stored value of %s is different", key)
+		}
+	}
+	if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // save encrypts and saves secrets to disk. The caller holds the lock.
