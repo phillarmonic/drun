@@ -6,3 +6,7 @@ package secrets
 func NewSecretServiceBackend() (Backend, error) {
 	return nil, ErrBackendNotAvail
 }
+
+func detectSecretService() (Backend, string, error) {
+	return nil, "", ErrBackendNotAvail
+}

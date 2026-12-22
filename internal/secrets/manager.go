@@ -144,13 +144,7 @@ func detectBackendWithType() (Backend, string, error) {
 		return backend, "credential-manager", nil
 
 	case "linux":
-		backend, err = NewSecretServiceBackend()
-		if err != nil {
-			// Secret Service not available, fall back
-			//nolint:nilerr // deliberate graceful fallback: secret service unavailable degrades to encrypted file storage; backendType carries the reason
-			return NewFallbackBackend(), "fallback (secret service unavailable)", nil
-		}
-		return backend, "secret-service", nil
+		return detectSecretService()
 
 	default:
 		return NewFallbackBackend(), "fallback", nil
