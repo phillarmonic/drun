@@ -18,6 +18,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [2.33.3] - 2026-12-22
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+- On Linux, `xdrun` now checks that the Secret Service works before storing
+  secrets there. Without a Secret Service, such as in containers, CI or an SSH
+  session, it uses `~/.drun/secrets.enc` instead of failing every operation.
+  When the service is available, secrets from the fallback file move into it.
+  A locked keyring that does not answer within five seconds is skipped.
+
+### Security
+
 ## [2.33.2] - 2026-12-22
 
 ### Added

@@ -126,6 +126,8 @@ When no platform keychain can be used, secrets are stored in `~/.drun/secrets.en
 
 On macOS, `xdrun` uses the Keychain only if its binary is signed by a developer team. macOS ties each secret to the program that stored it, so an unsigned `xdrun` would lose access after every upgrade. The first signed version that you run moves the secrets from the file to the Keychain.
 
+On Linux, `xdrun` uses the Secret Service only if it can store and remove a test entry within five seconds. Without a working service, for example in a container, on a CI runner, or over SSH, secrets stay in the fallback file. A locked keyring that waits for a password is skipped after the time limit. The first run that finds a working service moves secrets from the file into it and removes the file. A desktop session and an SSH session may therefore keep new secrets in different places until the service is available in both.
+
 Files from version 2.33.1 and earlier are converted the first time they are read. If a file cannot be decrypted, `xdrun` reports an error and leaves it unchanged. To start over, move `secrets.enc` away and store your secrets again.
 
 ### secret() Function
