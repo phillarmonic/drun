@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+### Security
+
+## [2.33.1] - 2026-12-22
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
 - `xdrun` no longer keeps `~/.drun/cache.solo` open while a task runs. Every run
   opened the cache up front and held it until the end, so a nested or parallel
   `xdrun` failed on Windows because the file was in use. The cache now opens
