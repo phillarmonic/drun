@@ -1,21 +1,31 @@
 package secrets
 
 import (
+	"path/filepath"
 	"testing"
 )
 
-func TestManagerSetGet(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
+// newTestManager returns a manager that stores its secrets in a temporary file.
+// WithFallback alone would use the real ~/.drun/secrets.enc.
+func newTestManager(t *testing.T) Manager {
+	t.Helper()
+
+	mgr, err := NewManager(WithFallback(), WithStoragePath(filepath.Join(t.TempDir(), "secrets.enc")))
 	if err != nil {
 		t.Fatalf("Failed to create manager: %v", err)
 	}
+	return mgr
+}
+
+func TestManagerSetGet(t *testing.T) {
+	mgr := newTestManager(t)
 
 	namespace := "test-ns"
 	key := "test_key"
 	value := "test_value"
 
 	// Set a secret
-	err = mgr.Set(namespace, key, value)
+	err := mgr.Set(namespace, key, value)
 	if err != nil {
 		t.Fatalf("Failed to set secret: %v", err)
 	}
@@ -32,22 +42,16 @@ func TestManagerSetGet(t *testing.T) {
 }
 
 func TestManagerNotFound(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager: %v", err)
-	}
+	mgr := newTestManager(t)
 
-	_, err = mgr.Get("test-ns", "nonexistent")
+	_, err := mgr.Get("test-ns", "nonexistent")
 	if err == nil {
 		t.Error("Expected error for nonexistent secret")
 	}
 }
 
 func TestNamespaceIsolation(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager: %v", err)
-	}
+	mgr := newTestManager(t)
 
 	key := "shared_key"
 	value1 := "value_ns1"
@@ -78,10 +82,7 @@ func TestNamespaceIsolation(t *testing.T) {
 }
 
 func TestManagerDelete(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager: %v", err)
-	}
+	mgr := newTestManager(t)
 
 	namespace := "test-ns"
 	key := "delete_me"
@@ -94,7 +95,7 @@ func TestManagerDelete(t *testing.T) {
 	}
 
 	// Delete
-	err = mgr.Delete(namespace, key)
+	err := mgr.Delete(namespace, key)
 	if err != nil {
 		t.Fatalf("Failed to delete secret: %v", err)
 	}
@@ -107,16 +108,10 @@ func TestManagerDelete(t *testing.T) {
 }
 
 func TestManagerExists(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager: %v", err)
-	}
+	mgr := newTestManager(t)
 
 	namespace := "test-exists-ns"
 	key := "unique_exists_key_123"
-
-	// Clean up first in case of previous test runs
-	_ = mgr.Delete(namespace, key)
 
 	// Should not exist initially
 	exists, _ := mgr.Exists(namespace, key)
@@ -130,16 +125,10 @@ func TestManagerExists(t *testing.T) {
 	if !exists {
 		t.Error("Secret should exist after set")
 	}
-
-	// Clean up
-	_ = mgr.Delete(namespace, key)
 }
 
 func TestManagerList(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager: %v", err)
-	}
+	mgr := newTestManager(t)
 
 	namespace := "test-list"
 
@@ -172,10 +161,7 @@ func TestManagerList(t *testing.T) {
 }
 
 func TestManagerListNamespaces(t *testing.T) {
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager: %v", err)
-	}
+	mgr := newTestManager(t)
 
 	// Set secrets in different namespaces
 	_ = mgr.Set("ns1", "key1", "value1")

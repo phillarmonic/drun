@@ -35,21 +35,15 @@ func TestPlatformDetection(t *testing.T) {
 func TestManagerWithPlatformBackend(t *testing.T) {
 	// For this test, we'll use the fallback backend to avoid keychain permission issues
 	// Platform-specific backends are tested separately when running on actual systems
-	mgr, err := NewManager(WithFallback())
-	if err != nil {
-		t.Fatalf("Failed to create manager with fallback: %v", err)
-	}
+	mgr := newTestManager(t)
 
 	// Test basic operations
 	namespace := "test-platform-ns"
 	key := "unique_platform_test_key"
 	value := "test_value"
 
-	// Clean up first
-	_ = mgr.Delete(namespace, key)
-
 	// Set
-	err = mgr.Set(namespace, key, value)
+	err := mgr.Set(namespace, key, value)
 	if err != nil {
 		t.Fatalf("Failed to set secret: %v", err)
 	}
@@ -62,7 +56,4 @@ func TestManagerWithPlatformBackend(t *testing.T) {
 	if retrieved != value {
 		t.Errorf("Expected %q, got %q", value, retrieved)
 	}
-
-	// Cleanup
-	_ = mgr.Delete(namespace, key)
 }
