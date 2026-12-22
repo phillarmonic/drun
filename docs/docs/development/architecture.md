@@ -1042,7 +1042,7 @@ secret delete "key"
 
 -  Per-project namespace isolation
 -  Platform-native keychain integration (with encrypted fallback)
--  AES-256-GCM encryption with PBKDF2 key derivation
+-  AES-256-GCM encryption with a random key for the file fallback
 -  Secure memory clearing for sensitive data
 -  Input validation and sanitization
 

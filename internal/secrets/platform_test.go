@@ -7,6 +7,11 @@ import (
 
 // TestPlatformDetection tests that the correct backend is selected for the platform
 func TestPlatformDetection(t *testing.T) {
+	// The backend can fall back to a file in the home directory.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir reads this on Windows
+
 	backend, err := detectBackend()
 	if err != nil && runtime.GOOS != "darwin" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		// On unsupported platforms, fallback should be used
