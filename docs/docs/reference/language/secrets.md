@@ -112,9 +112,21 @@ task "cleanup":
 
 - **Per-Project Isolation**: Secrets are automatically scoped to project names, preventing accidental access
 - **Platform Keychains**: Integrates with OS-native secure storage when available
-- **Encrypted Storage**: AES-256-GCM encryption with PBKDF2 key derivation for fallback storage
+- **Encrypted Storage**: The fallback file uses AES-256-GCM with a random key (see [Fallback File](#fallback-file))
 - **Memory Safety**: Secure clearing of sensitive data from memory
 - **Input Validation**: Keys, namespaces, and values are validated before storage
+
+### Fallback File
+
+When no platform keychain can be used, secrets are stored in `~/.drun/secrets.enc`. The file is encrypted with a random key in `~/.drun/secrets.key`, which only your user can read.
+
+- **Keep the two files apart.** Anyone who has both can read your secrets, so do not commit, sync, or share them together.
+- **Back up the key.** Without `secrets.key`, the secrets cannot be recovered.
+- **Upgrade every `xdrun` that shares the file.** Version 2.33.1 and earlier cannot read the current format, and can overwrite the file.
+
+On macOS, `xdrun` uses the Keychain only if its binary is signed by a developer team. macOS ties each secret to the program that stored it, so an unsigned `xdrun` would lose access after every upgrade. The first signed version that you run moves the secrets from the file to the Keychain.
+
+Files from version 2.33.1 and earlier are converted the first time they are read. If a file cannot be decrypted, `xdrun` reports an error and leaves it unchanged. To start over, move `secrets.enc` away and store your secrets again.
 
 ### secret() Function
 

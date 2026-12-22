@@ -18,6 +18,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [2.33.2] - 2026-12-22
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+- An unreadable `~/.drun/secrets.enc` is reported and left alone. `xdrun` treated
+  it as empty, and storing the next secret overwrote it. Renaming the computer was
+  enough to cause this.
+- Parallel `xdrun` processes no longer lose secrets in the fallback file. They now
+  take turns through `~/.drun/secrets.lock`.
+- Keychain requests on macOS name the item class. Without it, macOS rejected every
+  request, so secrets always went to the fallback file. `xdrun` still uses the file
+  until its binaries are signed by a developer team, because macOS would lock an
+  unsigned `xdrun` out of its own secrets after every upgrade. The first signed
+  version moves existing secrets to the Keychain.
+
+### Security
+
+- The fallback secrets file is encrypted with a random key, stored in
+  `~/.drun/secrets.key`. The old key came from the home directory and the computer
+  name, which are easy to guess. Existing files are converted when they are first
+  read. Upgrade every `xdrun` that shares the file, because older versions cannot
+  read the new format and can overwrite it. Secrets from an old file that may have
+  leaked should be replaced.
+
 ## [2.33.1] - 2026-12-22
 
 ### Added

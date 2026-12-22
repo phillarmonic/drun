@@ -132,23 +132,7 @@ func detectBackendWithType() (Backend, string, error) {
 
 	switch runtime.GOOS {
 	case "darwin":
-		backend, err = NewKeychainBackend()
-		if err != nil {
-			// Keychain not available, fall back to encrypted storage
-			//nolint:nilerr // deliberate graceful fallback: keychain unavailable degrades to encrypted file storage; backendType carries the reason
-			return NewFallbackBackend(), "fallback (keychain unavailable)", nil
-		}
-		// Test if keychain is actually accessible
-		testKey := "drun-test-access"
-		testErr := backend.Set(testKey, "test")
-		if testErr != nil {
-			// Keychain access failed (permissions issue), fall back
-			//nolint:nilerr // deliberate graceful fallback: keychain access denied degrades to encrypted file storage; backendType carries the reason
-			return NewFallbackBackend(), "fallback (keychain permission denied)", nil
-		}
-		// Clean up test
-		_ = backend.Delete(testKey)
-		return backend, "keychain", nil
+		return detectKeychain()
 
 	case "windows":
 		backend, err = NewCredentialBackend()

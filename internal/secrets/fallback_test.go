@@ -1,155 +1,326 @@
 package secrets
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 )
 
+func mustSet(t *testing.T, b Backend, key, value string) {
+	t.Helper()
+	if err := b.Set(key, value); err != nil {
+		t.Fatalf("Set(%q): %v", key, err)
+	}
+}
+
+func wantValue(t *testing.T, b Backend, key, want string) {
+	t.Helper()
+	got, err := b.Get(key)
+	if err != nil {
+		t.Fatalf("Get(%q): %v", key, err)
+	}
+	if got != want {
+		t.Errorf("Get(%q) = %q, want %q", key, got, want)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// writeLegacyFile writes the format of xdrun v2.33.1, whose key came from seed.
+func writeLegacyFile(t *testing.T, path, seed string, secrets map[string]string) {
+	t.Helper()
+
+	plaintext, err := json.Marshal(secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt := bytes.Repeat([]byte{7}, 32)
+	master, err := pbkdf2.Key(sha256.New, seed, []byte("drun-salt"), 100000, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := pbkdf2.Key(sha256.New, string(master), salt, 100000, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := bytes.Repeat([]byte{9}, gcm.NonceSize())
+	data, err := json.Marshal(map[string][]byte{
+		"salt": salt, "nonce": nonce, "cipher": gcm.Seal(nil, nonce, plaintext, nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func legacySeed() string {
+	homeDir, _ := os.UserHomeDir()
+	hostname, _ := os.Hostname()
+	return homeDir + ":" + hostname + ":drun-secrets"
+}
+
 func TestFallbackBackend(t *testing.T) {
-	// Create temp directory for test
-	tmpDir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "secrets.enc")
+	backend := NewFallbackBackendWithPath(path)
 
-	backend := &FallbackBackend{
-		filepath: filepath.Join(tmpDir, "test_secrets.enc"),
-		key:      deriveKey(),
-		secrets:  make(map[string]string),
+	mustSet(t, backend, "test_key", "test_value")
+	mustSet(t, backend, "key1", "value1")
+	mustSet(t, backend, "key2", "value2")
+	wantValue(t, backend, "test_key", "test_value")
+
+	if err := backend.Delete("test_key"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if exists, err := backend.Exists("test_key"); exists || err != nil {
+		t.Errorf("Exists after delete = %v, %v", exists, err)
 	}
 
-	// Test Set
-	err := backend.Set("test_key", "test_value")
+	// A new backend sees the same content.
+	reopened := NewFallbackBackendWithPath(path)
+	keys, err := reopened.List()
 	if err != nil {
-		t.Fatalf("Failed to set secret: %v", err)
+		t.Fatalf("List: %v", err)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, []string{"key1", "key2"}) {
+		t.Errorf("List = %v", keys)
+	}
+	wantValue(t, reopened, "key1", "value1")
+}
+
+func TestFallbackFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secrets.enc")
+
+	backend := NewFallbackBackendWithPath(path)
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("opening an empty store created files: %v, %v", entries, err)
 	}
 
-	// Test Get
-	value, err := backend.Get("test_key")
+	mustSet(t, backend, "password", "super_secret_password_123")
+	data := mustRead(t, path)
+	if bytes.Contains(data, []byte("super_secret")) || bytes.Contains(data, []byte("password")) {
+		t.Error("the secrets file contains plain text")
+	}
+
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("Failed to get secret: %v", err)
+		t.Fatal(err)
 	}
-	if value != "test_value" {
-		t.Errorf("Expected 'test_value', got %q", value)
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Errorf("%s has mode %v, want 0600", entry.Name(), info.Mode().Perm())
+		}
 	}
-
-	// Test Exists
-	exists, err := backend.Exists("test_key")
-	if err != nil {
-		t.Fatalf("Failed to check existence: %v", err)
-	}
-	if !exists {
-		t.Error("Secret should exist")
-	}
-
-	// Test List
-	_ = backend.Set("key1", "value1")
-	_ = backend.Set("key2", "value2")
-
-	keys, err := backend.List()
-	if err != nil {
-		t.Fatalf("Failed to list secrets: %v", err)
-	}
-	if len(keys) != 3 {
-		t.Errorf("Expected 3 keys, got %d", len(keys))
-	}
-
-	// Test Delete
-	err = backend.Delete("test_key")
-	if err != nil {
-		t.Fatalf("Failed to delete secret: %v", err)
-	}
-
-	exists, _ = backend.Exists("test_key")
-	if exists {
-		t.Error("Secret should not exist after deletion")
+	if !slices.Equal(names, []string{"secrets.enc", "secrets.key", "secrets.lock"}) {
+		t.Errorf("files = %v", names)
 	}
 }
 
-func TestFallbackEncryption(t *testing.T) {
-	tmpDir := t.TempDir()
+func TestFallbackKeysDiffer(t *testing.T) {
+	first, second := filepath.Join(t.TempDir(), "secrets.enc"), filepath.Join(t.TempDir(), "secrets.enc")
+	mustSet(t, NewFallbackBackendWithPath(first), "key", "value")
+	mustSet(t, NewFallbackBackendWithPath(second), "key", "value")
 
-	backend := &FallbackBackend{
-		filepath: filepath.Join(tmpDir, "test_secrets.enc"),
-		key:      deriveKey(),
-		secrets:  make(map[string]string),
+	// The same user on the same machine must not get the same key twice.
+	if err := os.WriteFile(second, mustRead(t, first), 0o600); err != nil {
+		t.Fatal(err)
 	}
-
-	sensitiveValue := "super_secret_password_123"
-	_ = backend.Set("password", sensitiveValue)
-
-	// Read the file directly
-	data, err := os.ReadFile(backend.filepath)
-	if err != nil {
-		t.Fatalf("Failed to read encrypted file: %v", err)
-	}
-
-	// The file should NOT contain the plaintext secret
-	fileContent := string(data)
-	if len(fileContent) > 0 && fileContent == sensitiveValue {
-		t.Error("Plaintext secret found in encrypted file!")
+	if _, err := NewFallbackBackendWithPath(second).Get("key"); err == nil {
+		t.Error("a store opened a file that was encrypted with another key")
 	}
 }
 
-func TestFallbackPersistence(t *testing.T) {
-	tmpDir := t.TempDir()
-	filepath := filepath.Join(tmpDir, "test_secrets.enc")
-	key := deriveKey()
+func TestFallbackConvertsLegacyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets.enc")
+	writeLegacyFile(t, path, legacySeed(), map[string]string{"app:token": "old-value"})
 
-	// Create first backend and store secrets
-	backend1 := &FallbackBackend{
-		filepath: filepath,
-		key:      key,
-		secrets:  make(map[string]string),
-	}
-	_ = backend1.Set("key1", "value1")
-	_ = backend1.Set("key2", "value2")
+	wantValue(t, NewFallbackBackendWithPath(path), "app:token", "old-value")
 
-	// Create second backend with same filepath and key
-	backend2 := &FallbackBackend{
-		filepath: filepath,
-		key:      key,
-		secrets:  make(map[string]string),
+	var envelope encryptedData
+	if err := json.Unmarshal(mustRead(t, path), &envelope); err != nil {
+		t.Fatal(err)
 	}
-	_ = backend2.load()
+	if envelope.Version != fileVersion || envelope.Salt != nil {
+		t.Errorf("the file was not converted: version %d", envelope.Version)
+	}
+	wantValue(t, NewFallbackBackendWithPath(path), "app:token", "old-value")
+}
 
-	// Verify secrets were persisted
-	value1, err := backend2.Get("key1")
-	if err != nil {
-		t.Fatalf("Failed to get key1: %v", err)
+// A store that cannot be read must report it and must never be overwritten.
+func TestFallbackKeepsUnreadableFile(t *testing.T) {
+	newStore := func(t *testing.T, path string) {
+		mustSet(t, NewFallbackBackendWithPath(path), "key", "value")
 	}
-	if value1 != "value1" {
-		t.Errorf("Expected 'value1', got %q", value1)
+	tests := map[string]func(t *testing.T, path string){
+		"missing key": func(t *testing.T, path string) {
+			newStore(t, path)
+			if err := os.Remove(strings.TrimSuffix(path, ".enc") + ".key"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"truncated key": func(t *testing.T, path string) {
+			newStore(t, path)
+			if err := os.WriteFile(strings.TrimSuffix(path, ".enc")+".key", []byte("short"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"legacy file from another host": func(t *testing.T, path string) {
+			writeLegacyFile(t, path, "/home/me:old-name:drun-secrets", map[string]string{"key": "value"})
+		},
+		"newer version": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte(`{"version":99,"cipher":"AAAA"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"damaged file": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
 	}
 
-	value2, err := backend2.Get("key2")
-	if err != nil {
-		t.Fatalf("Failed to get key2: %v", err)
-	}
-	if value2 != "value2" {
-		t.Errorf("Expected 'value2', got %q", value2)
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "secrets.enc")
+			setup(t, path)
+			before := mustRead(t, path)
+
+			backend := NewFallbackBackendWithPath(path)
+			if _, err := backend.Get("key"); err == nil || !strings.Contains(err.Error(), path) {
+				t.Errorf("Get error = %v, want one that names the file", err)
+			}
+			if _, err := backend.Exists("key"); err == nil {
+				t.Error("Exists reported no error")
+			}
+			if _, err := backend.List(); err == nil {
+				t.Error("List reported no error")
+			}
+			if err := backend.Set("other", "value"); err == nil {
+				t.Error("Set reported no error")
+			}
+			if err := backend.Delete("key"); err == nil {
+				t.Error("Delete reported no error")
+			}
+			if !bytes.Equal(before, mustRead(t, path)) {
+				t.Error("the unreadable file was changed")
+			}
+		})
 	}
 }
 
-func TestEncryptDecrypt(t *testing.T) {
-	backend := &FallbackBackend{
-		key:     deriveKey(),
-		secrets: make(map[string]string),
+func TestFallbackSeesOtherWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets.enc")
+	first, second := NewFallbackBackendWithPath(path), NewFallbackBackendWithPath(path)
+
+	mustSet(t, first, "a", "1")
+	mustSet(t, second, "b", "2") // Opened before a was stored
+
+	reopened := NewFallbackBackendWithPath(path)
+	wantValue(t, reopened, "a", "1")
+	wantValue(t, reopened, "b", "2")
+}
+
+// Every backend locks the files on its own, as separate processes do.
+func TestFallbackParallelWriters(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "secrets.enc")
+			if legacy {
+				writeLegacyFile(t, path, legacySeed(), map[string]string{"old": "value"})
+			}
+
+			const writers = 16
+			var wg sync.WaitGroup
+			for i := range writers {
+				wg.Go(func() {
+					if err := NewFallbackBackendWithPath(path).Set(fmt.Sprintf("key%d", i), "value"); err != nil {
+						t.Errorf("Set: %v", err)
+					}
+				})
+			}
+			wg.Wait()
+
+			reopened := NewFallbackBackendWithPath(path)
+			for i := range writers {
+				wantValue(t, reopened, fmt.Sprintf("key%d", i), "value")
+			}
+			if legacy {
+				wantValue(t, reopened, "old", "value")
+			}
+		})
+	}
+}
+
+// brokenBackend accepts secrets and returns something else.
+type brokenBackend struct{ FallbackBackend }
+
+func (*brokenBackend) Set(string, string) error   { return nil }
+func (*brokenBackend) Get(string) (string, error) { return "wrong", nil }
+
+func TestFallbackMoveKeepsFileOnFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secrets.enc")
+	mustSet(t, NewFallbackBackendWithPath(path), "key", "value")
+
+	file := openFallback(path)
+	if err := file.moveTo(&brokenBackend{}); err == nil {
+		t.Error("moveTo reported no error")
+	}
+	wantValue(t, file, "key", "value")
+	wantValue(t, NewFallbackBackendWithPath(path), "key", "value")
+}
+
+func TestFallbackKeepsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	link, target := filepath.Join(dir, "secrets.enc"), filepath.Join(dir, "real.enc")
+	mustSet(t, NewFallbackBackendWithPath(link), "a", "1")
+	if err := os.Rename(link, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links are not available: %v", err)
 	}
 
-	plaintext := []byte("sensitive data to encrypt")
+	mustSet(t, NewFallbackBackendWithPath(link), "b", "2")
 
-	encrypted, err := backend.encrypt(plaintext)
-	if err != nil {
-		t.Fatalf("Failed to encrypt: %v", err)
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link was replaced: %v, %v", info, err)
 	}
-
-	decrypted, err := backend.decrypt(encrypted)
-	if err != nil {
-		t.Fatalf("Failed to decrypt: %v", err)
-	}
-
-	if string(decrypted) != string(plaintext) {
-		t.Errorf("Expected %q, got %q", plaintext, decrypted)
-	}
+	wantValue(t, NewFallbackBackendWithPath(link), "b", "2")
 }
 
 func TestSecureRandom(t *testing.T) {
