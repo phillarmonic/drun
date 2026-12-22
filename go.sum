@@ -42,8 +42,8 @@ github.com/nwaples/rardecode/v2 v2.4.1 h1:F7zNW2LdAuuBThHWXQaiFUGVD/sef299NfWSB1
 github.com/nwaples/rardecode/v2 v2.4.1/go.mod h1:7uz379lSxPe6j9nvzxUZ+n7mnJNgjsRNb6IbvGVHRmw=
 github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdDPYVpY=
 github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
-github.com/phillarmonic/SoloDB v1.0.2 h1:n70w0h+rgFV0Wnv6WTTvhmr7TRGnTAv3ocEU6BmDY0I=
-github.com/phillarmonic/SoloDB v1.0.2/go.mod h1:sDNpgM7/opUUTWXrxFXaJm2/QKo9zbJi9l9JEzxVGW0=
+github.com/phillarmonic/SoloDB v1.1.0 h1:VgL3eBZmmIeHtd7vq0e0yLNzcAV4YMPL39OCQ00DqjI=
+github.com/phillarmonic/SoloDB v1.1.0/go.mod h1:BWXvlXyABadbCRB1L5kkZfPtC6M1PUL0lfdof3GVGBA=
 github.com/phillarmonic/figlet v1.3.1 h1:HJ9QdDpsE/Rs3UPM14qry5Dl/050mAlQdoMyy5SBP7w=
 github.com/phillarmonic/figlet v1.3.1/go.mod h1:DonMlyWhgkOn3YZ8egCwHEDodjiwZCH8nbWojQnx7T4=
 github.com/pierrec/lz4/v4 v4.1.29 h1:CDQY6qZOLI4DW0Nx6R1vRrifrCeQHnNXkMb0hZWXFjg=

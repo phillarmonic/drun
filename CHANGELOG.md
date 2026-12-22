@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not touch the file.
 - Remote includes use the cache. They were fetched again on every run even
   though verbose output reported caching as enabled.
+- Parallel `xdrun` processes no longer overwrite each other's cache entries.
+  SoloDB 1.1.0 locks the cache between processes through a small
+  `cache.solo.lock` file next to it, and waits up to five seconds for its turn.
 - A failed cache write no longer fails provisioning or `--from-template` after
   the content was fetched.
 - The docs no longer promise that expired includes are served when the network
