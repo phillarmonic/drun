@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Raised the Go floor to 1.27.5, which fixes four standard library
+  vulnerabilities that `xdrun` could reach: GO-2026-7038, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052.
+
 ## [2.33.0] - 2026-12-04
 
 ### Added
