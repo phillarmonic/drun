@@ -437,9 +437,9 @@ func (r *Resolver) fetchManifestContent(ctx context.Context, sourceRef string) (
 	}
 
 	if r.cacheManager != nil {
-		if err := r.cacheManager.Set(cacheKey, content, r.cacheDuration); err != nil {
-			return nil, fmt.Errorf("cache provisioning source %q: %w", sourceRef, err)
-		}
+		// The content is already here, so a busy or broken cache must not fail
+		// the run. The next run fetches it again.
+		_ = r.cacheManager.Set(cacheKey, content, r.cacheDuration)
 	}
 
 	return content, nil

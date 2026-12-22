@@ -780,7 +780,7 @@ Remote includes are automatically cached to `~/.drun/cache.solo` with:
 
 - **1-minute expiration** by default
 - **Automatic refresh** when cache expires
-- **Stale cache fallback** for offline resilience (if network fails, uses expired cache)
+- **Safe sharing** between `xdrun` processes, including one started by a task (a busy cache is skipped, never fatal)
 - **Content-based keys** (hash of URL + ref)
 
 **Disable caching** when needed:

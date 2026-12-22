@@ -18,6 +18,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [2.33.1] - 2026-12-22
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+- `xdrun` no longer keeps `~/.drun/cache.solo` open while a task runs. Every run
+  opened the cache up front and held it until the end, so a nested or parallel
+  `xdrun` failed on Windows because the file was in use. The cache now opens
+  only for the moment it is read or written, and a run that never needs it does
+  not touch the file.
+- Remote includes use the cache. They were fetched again on every run even
+  though verbose output reported caching as enabled.
+- Parallel `xdrun` processes no longer overwrite each other's cache entries.
+  SoloDB 1.1.0 locks the cache between processes through a small
+  `cache.solo.lock` file next to it, and waits up to five seconds for its turn.
+- A failed cache write no longer fails provisioning or `--from-template` after
+  the content was fetched.
+- The docs no longer promise that expired includes are served when the network
+  is down, which never worked.
+
+### Security
+
+- Raised the Go floor to 1.27.5, which fixes four standard library
+  vulnerabilities that `xdrun` could reach: GO-2026-7038, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052.
+
 ## [2.33.0] - 2026-12-04
 
 ### Added

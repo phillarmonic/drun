@@ -31,6 +31,9 @@ env:
   GOLANGCI_LINT_VERSION: v2.15.0
   GOVULNCHECK_VERSION: v1.9.0
   LSPDEV_VERSION: v0.1.0
+  # A self-hosted runner can inherit GOROOT from the shell that started it,
+  # which would mix its Go installation with the one setup-go installs.
+  GOROOT: ""
 
 jobs:
   # Check dependencies before spending compute on linting, tests, or builds.
@@ -46,7 +49,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     # govulncheck publishes no release assets, so it compiles from source under
@@ -79,7 +83,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
@@ -91,11 +96,41 @@ jobs:
         version: ${{ env.GOLANGCI_LINT_VERSION }}
         args: --timeout=5m
 
+  # Use the self-hosted Mac when it is online and idle, and a GitHub runner
+  # otherwise. Fork pull requests get no secrets, so they use a GitHub runner.
+  pick-macos:
+    name: Pick macOS runner
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+    - id: pick
+      env:
+        GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        ORG: ${{ github.repository_owner }}
+      run: |
+        idle=0
+        if [ -n "$GH_TOKEN" ]; then
+          idle=$(gh api "orgs/$ORG/actions/runners?per_page=100" --jq '[.runners[]
+            | select(.status == "online" and (.busy | not))
+            | select([.labels[].name] | contains(["self-hosted", "macOS", "ARM64"]))] | length') || idle=0
+        fi
+        if [ "$idle" -gt 0 ]; then
+          runner='["self-hosted", "macOS", "ARM64"]'
+        else
+          runner='"macos-latest"'
+        fi
+        echo "macOS jobs run on $runner"
+        echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
   # Test job depends on successful lint
   test:
     name: Test
-    runs-on: ${{ matrix.os }}
-    needs: lint  # Only run after lint succeeds
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.pick-macos.outputs.runner) || matrix.os }}
+    needs: [lint, pick-macos]  # Only run after lint succeeds
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -108,7 +143,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
@@ -199,8 +235,8 @@ jobs:
   # Build job also depends on successful lint
   build:
     name: Build
-    runs-on: ${{ matrix.os }}
-    needs: lint  # Only run after lint succeeds
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.pick-macos.outputs.runner) || matrix.os }}
+    needs: [lint, pick-macos]  # Only run after lint succeeds
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -213,7 +249,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies
@@ -241,8 +278,8 @@ jobs:
   # Example file testing job - tests parsing and execution of example files
   test-examples:
     name: Test Examples on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    needs: lint  # Only run after lint succeeds
+    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.pick-macos.outputs.runner) || matrix.os }}
+    needs: [lint, pick-macos]  # Only run after lint succeeds
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -261,7 +298,8 @@ jobs:
       uses: actions/setup-go@v6
       with:
         go-version-file: go.mod
-        cache: true
+        # On a self-hosted runner this would upload its owner's Go caches.
+        cache: ${{ runner.environment == 'github-hosted' }}
         cache-dependency-path: go.sum
 
     - name: Download dependencies

@@ -58,6 +58,12 @@ func NewResolver(
 	}
 }
 
+// SetCacheManager sets the cache used for remote includes. A nil manager turns
+// caching off.
+func (r *Resolver) SetCacheManager(cacheManager *cache.Manager) {
+	r.cacheManager = cacheManager
+}
+
 // ProcessInclude loads and merges an included file into the project context
 func (r *Resolver) ProcessInclude(ctx ProjectContext, include *ast.IncludeStatement, currentFile string) {
 	// Resolve the include path relative to the current file
